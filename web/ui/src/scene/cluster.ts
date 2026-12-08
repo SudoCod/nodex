@@ -269,7 +269,6 @@ export class Cluster {
     const gw = [...this.nodes.values()].find((n) => n.device.is_gateway);
     if (!gw) return;
     const top = this.topY;
-    const gwRadio = this.pointOn(gw, gw.model.radioPoint);
     const gwPort = new THREE.Vector3(0, top + 0.3, 0);
 
     for (const node of this.nodes.values()) {
@@ -277,9 +276,18 @@ export class Cluster {
       const pos = node.root.position;
       let link: Link;
       switch (node.device.connection) {
-        case "wifi":
-          link = wifi(gwRadio, this.pointOn(node, node.model.radioPoint));
+        case "wifi": {
+          // Radio waves run along the floor and stop short of both ends,
+          // so they never pass in front of a device.
+          const floorY = top + 0.03;
+          const dir = new THREE.Vector3(pos.x, 0, pos.z).normalize();
+          const dist = Math.hypot(pos.x, pos.z);
+          link = wifi(
+            new THREE.Vector3(dir.x * 1.9, floorY, dir.z * 1.9),
+            new THREE.Vector3(dir.x * (dist - 1.25), floorY, dir.z * (dist - 1.25)),
+          );
           break;
+        }
         case "wired":
           link = cable(gwPort, new THREE.Vector3(pos.x, top + 0.25, pos.z), top);
           break;
@@ -290,11 +298,6 @@ export class Cluster {
       node.link = link;
       this.linkGroup.add(link.object);
     }
-  }
-
-  /** A point given in a node's model space, in cluster space. */
-  private pointOn(node: DeviceNode, local: THREE.Vector3): THREE.Vector3 {
-    return local.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), node.root.rotation.y).add(node.root.position);
   }
 
   update(t: number): void {

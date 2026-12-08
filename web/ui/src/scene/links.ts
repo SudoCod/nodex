@@ -138,7 +138,7 @@ export function wifi(from: THREE.Vector3, to: THREE.Vector3): Link {
     uniforms: {
       uTime: { value: 0 },
       uLength: { value: len },
-      uOpacity: { value: 0.5 },
+      uOpacity: { value: 0.8 },
       uColor: { value: new THREE.Color(colors.wifi) },
     },
     transparent: true,
@@ -152,7 +152,7 @@ export function wifi(from: THREE.Vector3, to: THREE.Vector3): Link {
   let active = true;
   let highlight = false;
   const apply = () => {
-    mat.uniforms.uOpacity.value = !active ? 0.06 : highlight ? 1.3 : 0.5;
+    mat.uniforms.uOpacity.value = !active ? 0.1 : highlight ? 1.6 : 0.8;
   };
   return {
     object: mesh,
