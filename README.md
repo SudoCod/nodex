@@ -124,4 +124,6 @@ Development happens on forks, with changes merged back through pull requests:
 
 ## License
 
-To be decided.
+Nodex is licensed under the [Apache License 2.0](LICENSE).
+
+Copyright 2026 SudoCod. See [NOTICE](NOTICE) for attribution requirements.
