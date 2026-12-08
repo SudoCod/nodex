@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SudoCod/nodex/internal/classify"
 	"github.com/SudoCod/nodex/internal/engine"
 	"github.com/SudoCod/nodex/internal/store"
 )
@@ -33,6 +34,7 @@ func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbac
 	s := &Server{store: st, engine: eng, hub: hub, log: log, mux: http.NewServeMux(), loopbackOnly: loopbackOnly}
 
 	s.mux.HandleFunc("GET /api/status", s.status)
+	s.mux.HandleFunc("GET /api/graph", s.graph)
 	s.mux.HandleFunc("GET /api/networks", s.listNetworks)
 	s.mux.HandleFunc("GET /api/networks/{id}", s.getNetwork)
 	s.mux.HandleFunc("PATCH /api/networks/{id}", s.renameNetwork)
@@ -149,17 +151,78 @@ func (s *Server) renameNetwork(w http.ResponseWriter, r *http.Request) {
 	s.getNetwork(w, r)
 }
 
+// DeviceView is a device with its classification.
+type DeviceView struct {
+	store.Device
+	classify.Result
+	TypeLabel string `json:"type_label"`
+}
+
+// NetworkView is a network with its devices.
+type NetworkView struct {
+	store.Network
+	Devices []DeviceView `json:"devices"`
+}
+
+func (s *Server) devicesFor(r *http.Request, n store.Network) ([]DeviceView, error) {
+	devices, err := s.store.ListDevices(r.Context(), n.ID)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]DeviceView, len(devices))
+	for i, d := range devices {
+		c := classify.Classify(classify.Input{
+			Vendor:        d.Vendor,
+			Hostname:      d.Hostname,
+			RandomizedMAC: d.RandomizedMAC,
+			IsGateway:     d.IsGateway,
+			IsSelf:        d.IsSelf,
+			SelfOnWiFi:    n.SSID != "",
+		})
+		views[i] = DeviceView{Device: d, Result: c, TypeLabel: classify.Label(c.Type)}
+	}
+	return views, nil
+}
+
 func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	devices, err := s.store.ListDevices(r.Context(), id)
+	n, err := s.store.GetNetwork(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	devices, err := s.devicesFor(r, n)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.writeJSON(w, devices)
+}
+
+// graph returns every network with its classified devices, plus the
+// engine status: everything the 3D view needs in one request.
+func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
+	networks, err := s.store.ListNetworks(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	views := make([]NetworkView, len(networks))
+	for i, n := range networks {
+		devices, err := s.devicesFor(r, n)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		views[i] = NetworkView{Network: n, Devices: devices}
+	}
+	s.writeJSON(w, struct {
+		Status   engine.Status `json:"status"`
+		Networks []NetworkView `json:"networks"`
+	}{s.engine.Status(), views})
 }
 
 func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {

@@ -6,7 +6,7 @@ Nodex is a cross-platform network discovery app. It runs as a small local agent 
 
 > ⚠️ **Status:** early development. Working today: network fingerprinting, ARP-based discovery
 > (subnet sweep + OS ARP table), vendor lookup, reverse DNS, history and change events, and a live
-> dashboard. Everything else below is planned.
+> 3D dashboard. Everything else below is planned.
 
 ---
 
@@ -18,7 +18,10 @@ Nodex is a cross-platform network discovery app. It runs as a small local agent 
 - **Persistent memory:** stores every network and device it sees, with first-seen and last-seen times and full change history.
 - **Change detection:** flags new devices, devices that have gone away, IP changes and newly opened ports.
 - **Identity across visits:** links the same device across sessions using several signals, so it copes with MAC randomisation on phones.
-- **Live dashboard:** real-time updates over WebSocket, device lists and a topology graph.
+- **3D world view:** every known network floats as a platform around an "Internet" globe. Devices
+  appear as 3D models of their type (router, laptop, phone, TV, printer, speaker, camera…), wired
+  links as cables with moving packets, Wi-Fi links as radio waves. Click anything for details.
+- **Live updates:** new devices, reconnects and scans stream in over Server-Sent Events.
 - **Runs anywhere:** a single binary for Linux, macOS and Windows on x86_64 and ARM64.
 - **Works without admin rights:** runs in a limited mode by default, and unlocks deeper discovery when it has elevated privileges.
 - **Passive mode:** listens without sending probes, for networks you don't control.
@@ -52,9 +55,8 @@ Browsers can't scan networks (no raw sockets, ARP or multicast), so Nodex is a *
 | Agent / backend | Go                                                  |
 | Packet capture  | gopacket + libpcap / Npcap (optional)               |
 | Storage         | SQLite (`modernc.org/sqlite`, pure Go)              |
-| Frontend        | SvelteKit or React + Vite (static build, embedded)  |
-| Live updates    | WebSocket / Server-Sent Events                      |
-| Topology graph  | Cytoscape.js                                        |
+| Frontend        | TypeScript + Three.js, built with Vite, embedded     |
+| Live updates    | Server-Sent Events                                  |
 | Desktop shell   | Wails (optional, planned)                           |
 
 ## Discovery methods
@@ -89,10 +91,13 @@ nodex/
 │   ├── discovery/      # subnet sweep and reverse DNS
 │   ├── oui/            # MAC vendor lookup (IEEE registry, cached)
 │   ├── mac/            # MAC address parsing and classification
+│   ├── classify/       # device type and connection guesses
 │   ├── engine/         # scan loop, change detection, live event hub
 │   ├── store/          # SQLite schema, migrations and queries
 │   └── api/            # REST API and Server-Sent Events stream
-└── web/                # dashboard, embedded into the binary at build time
+└── web/
+    ├── ui/             # dashboard source (TypeScript + Three.js)
+    └── dist/           # built dashboard, embedded into the binary (committed)
 ```
 
 ## Getting started
@@ -121,11 +126,26 @@ Build for another OS with `GOOS`/`GOARCH`, for example
 
 Run the tests with `go test ./...`.
 
+### Working on the dashboard
+
+The built dashboard in `web/dist` is committed, so building the agent doesn't need Node.js.
+To change the UI you need Node.js 20+:
+
+```sh
+cd web/ui
+npm install
+npm run dev      # hot-reloading dev server; proxies /api to an agent on 127.0.0.1:7878
+npm run build    # type-checks and writes web/dist; rebuild the Go binary afterwards
+```
+
+Set `NODEX_URL` to point the dev server at an agent elsewhere.
+
 ### API
 
 | Method & path                        | Description                         |
 |--------------------------------------|-------------------------------------|
 | `GET /api/status`                    | Current connection and scan state   |
+| `GET /api/graph`                     | All networks with classified devices |
 | `GET /api/networks`                  | All known networks                  |
 | `GET /api/networks/{id}`             | One network                         |
 | `PATCH /api/networks/{id}`           | Rename: `{"name": "..."}`           |
