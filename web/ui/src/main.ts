@@ -361,6 +361,7 @@ function onLive(m: LiveMessage): void {
       toast(m.detail ?? "New device", "new", () => m.network_id && select({ kind: "network", networkId: m.network_id }));
       break;
     case "device_ip_changed":
+    case "public_ip_changed":
     case "network_joined":
     case "network_discovered":
       toast(m.detail ?? m.type);

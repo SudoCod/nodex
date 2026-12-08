@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -42,7 +43,7 @@ const sample = `<?xml version="1.0"?>
 </root>`
 
 func TestParseDescription(t *testing.T) {
-	d, err := parseDescription(strings.NewReader(sample))
+	d, err := parseDescription(strings.NewReader(sample), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestParseDescription(t *testing.T) {
 	if *d != want {
 		t.Errorf("got %+v", *d)
 	}
-	if _, err := parseDescription(strings.NewReader("<root></root>")); err == nil {
+	if _, err := parseDescription(strings.NewReader("<root></root>"), nil); err == nil {
 		t.Error("expected error for empty description")
 	}
 }
@@ -90,5 +91,91 @@ func TestDescribeSafety(t *testing.T) {
 func TestRequestIsSingleSmallPacket(t *testing.T) {
 	if len(Request) > 200 || !strings.Contains(Request, "ST: upnp:rootdevice") {
 		t.Errorf("unexpected request:\n%s", Request)
+	}
+}
+
+const gatewaySample = `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>
+    <friendlyName>Example Router</friendlyName>
+    <manufacturer>Example Networks</manufacturer>
+    <deviceList>
+      <device>
+        <deviceType>urn:schemas-upnp-org:device:WANDevice:1</deviceType>
+        <friendlyName>WAN</friendlyName>
+        <deviceList>
+          <device>
+            <deviceType>urn:schemas-upnp-org:device:WANConnectionDevice:1</deviceType>
+            <friendlyName>WAN connection</friendlyName>
+            <serviceList>
+              <service>
+                <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
+                <controlURL>/ctl/IPConn</controlURL>
+              </service>
+            </serviceList>
+          </device>
+        </deviceList>
+      </device>
+    </deviceList>
+  </device>
+</root>`
+
+func TestParseDescriptionFindsWANService(t *testing.T) {
+	base, _ := url.Parse("http://192.0.2.1:5000/rootDesc.xml")
+	d, err := parseDescription(strings.NewReader(gatewaySample), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.DeviceType != "InternetGatewayDevice" || d.WAN == nil {
+		t.Fatalf("got %+v", d)
+	}
+	if d.WAN.ControlURL != "http://192.0.2.1:5000/ctl/IPConn" || d.WAN.Type != "urn:schemas-upnp-org:service:WANIPConnection:1" {
+		t.Errorf("WAN = %+v", d.WAN)
+	}
+	if d, _ := parseDescription(strings.NewReader(sample), base); d.WAN != nil {
+		t.Errorf("TV has a WAN service: %+v", d.WAN)
+	}
+}
+
+func TestExternalIP(t *testing.T) {
+	var action, ctype string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		action, ctype = r.Header.Get("SOAPAction"), r.Header.Get("Content-Type")
+		switch r.URL.Path {
+		case "/ctl/IPConn":
+			fmt.Fprint(w, `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>`+
+				`<u:GetExternalIPAddressResponse xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1">`+
+				`<NewExternalIPAddress>203.0.113.77</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>`)
+		case "/empty":
+			fmt.Fprint(w, `<s:Envelope><s:Body><NewExternalIPAddress></NewExternalIPAddress></s:Body></s:Envelope>`)
+		case "/redirect":
+			http.Redirect(w, r, "http://198.51.100.1/", http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	local := net.ParseIP("127.0.0.1")
+	svc := "urn:schemas-upnp-org:service:WANIPConnection:1"
+
+	ip, err := ExternalIP(context.Background(), WANService{Type: svc, ControlURL: srv.URL + "/ctl/IPConn"}, local)
+	if err != nil || ip.String() != "203.0.113.77" {
+		t.Fatalf("got %v, %v", ip, err)
+	}
+	if action != `"`+svc+`#GetExternalIPAddress"` || !strings.HasPrefix(ctype, "text/xml") {
+		t.Errorf("SOAPAction %q, Content-Type %q", action, ctype)
+	}
+	for _, tc := range []struct {
+		name string
+		wan  WANService
+	}{
+		{"empty answer", WANService{Type: svc, ControlURL: srv.URL + "/empty"}},
+		{"redirect", WANService{Type: svc, ControlURL: srv.URL + "/redirect"}},
+		{"other host", WANService{Type: svc, ControlURL: "http://198.51.100.1/ctl"}},
+		{"https", WANService{Type: svc, ControlURL: strings.Replace(srv.URL, "http", "https", 1) + "/ctl/IPConn"}},
+		{"odd service type", WANService{Type: `urn:schemas-upnp-org:service:WANIPConnection:1"/><x`, ControlURL: srv.URL + "/ctl/IPConn"}},
+	} {
+		if ip, err := ExternalIP(context.Background(), tc.wan, local); err == nil {
+			t.Errorf("%s: got %v, want error", tc.name, ip)
+		}
 	}
 }

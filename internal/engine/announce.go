@@ -29,14 +29,15 @@ const describeTTL = 24 * time.Hour
 // announcers are the network operations used to ask devices about
 // themselves; tests replace them.
 type announcers struct {
-	browse   func(context.Context, mdns.Options) (map[string]*mdns.Device, int, error)
-	search   func(context.Context, ssdp.Options) (map[string]*ssdp.Response, int, error)
-	describe func(context.Context, string, net.IP) (*ssdp.Description, error)
-	nbstat   func(context.Context, net.IP) (*netbios.Status, error)
+	browse     func(context.Context, mdns.Options) (map[string]*mdns.Device, int, error)
+	search     func(context.Context, ssdp.Options) (map[string]*ssdp.Response, int, error)
+	describe   func(context.Context, string, net.IP) (*ssdp.Description, error)
+	nbstat     func(context.Context, net.IP) (*netbios.Status, error)
+	externalIP func(context.Context, ssdp.WANService, net.IP) (net.IP, error)
 }
 
 var defaultAnnouncers = announcers{
-	browse: mdns.Browse, search: ssdp.Search, describe: ssdp.Describe,
+	browse: mdns.Browse, search: ssdp.Search, describe: ssdp.Describe, externalIP: ssdp.ExternalIP,
 	nbstat: func(ctx context.Context, ip net.IP) (*netbios.Status, error) {
 		return netbios.Query(ctx, ip, netbios.DefaultWait)
 	},
@@ -138,8 +139,21 @@ func (e *Engine) askDevices(ctx context.Context, info *netinfo.Info) int {
 				a.Services = []string{"upnp:" + d.DeviceType}
 			}
 			e.upnp[ip.String()] = a
+			if d.WAN != nil {
+				e.wan[loc] = d.WAN
+			} else {
+				delete(e.wan, loc)
+			}
 			merge(get(ip.String()), a)
 		}, nil)
+
+		// If the router describes its internet connection, ask it once
+		// per pass which address it has on the internet side.
+		if gw := responses[info.Gateway.String()]; gw != nil && gw.Location != "" {
+			if wan := e.wan[gw.Location]; wan != nil && ctx.Err() == nil && allowed() {
+				sent += e.askPublicIP(ctx, info, *wan)
+			}
+		}
 	}
 
 	e.announceMu.Lock()

@@ -1,5 +1,5 @@
 // The details panel shown when something in the world is clicked.
-import { api, displayName, isOnline, isSet, serviceLabel, type Device, type Graph, type Network } from "./api";
+import { api, displayName, isOnline, isSet, natLabel, serviceLabel, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
 import { hex, typeColor, typeName, typeOrder } from "./theme";
@@ -137,6 +137,8 @@ export function networkPanel(n: Network, current: boolean, actions: PanelActions
       ["Gateway MAC", n.gateway_mac ? mono(n.gateway_mac) : null],
       ["Router vendor", gateway?.vendor],
       ["DNS", n.dns.length ? mono(n.dns.join(", ")) : null],
+      ["Public address", n.public_ip ? mono(n.public_ip) : null],
+      ["Internet", n.public_ip ? natLabel[n.nat ?? ""] : null],
       ["First joined", when(n.first_seen)],
       ["Last seen", `${when(n.last_seen)} (${ago(n.last_seen)})`],
       ["Scans", String(n.scan_count)],
@@ -197,6 +199,48 @@ function modeSection(n: Network, actions: PanelActions): HTMLElement {
   );
 }
 
+const resolverLabel: Record<AddressKind, string> = {
+  this_computer: "on this computer (a local resolver; it forwards elsewhere)",
+  local: "on this network",
+  private: "private, beyond this network",
+  carrier_nat: "your provider's shared address space",
+  public: "on the internet",
+  unknown: "unknown",
+};
+
+const tunnelLabel: Record<Tunnel["kind"], string> = {
+  vpn: "VPN",
+  tailscale: "Tailscale",
+  zerotier: "ZeroTier",
+  virtual: "Virtual network (containers / VMs)",
+  other: "Other network",
+};
+
+function upstreamSection(graph: Graph): Node[] {
+  const up = graph.status.upstream;
+  if (!up) return [];
+  const current = graph.networks.find((n) => n.id === graph.status.current_network_id);
+  const out: Node[] = [h("h3", {}, "Path to the internet")];
+  out.push(facts([
+    ["Public address", current?.public_ip ? mono(current.public_ip) : null],
+    ["Connection", current?.public_ip ? natLabel[current.nat ?? ""] : null],
+    ["Asked the router", current?.public_ip && isSet(current.public_ip_at) ? ago(current.public_ip_at) : null],
+  ]));
+  if (!current?.public_ip) {
+    out.push(h("p", { class: "note" }, "On networks set to active, Nodex asks the router for its internet address over UPnP, if the router offers it."));
+  }
+  if (up.resolvers.length) {
+    out.push(facts(up.resolvers.map((r): [string, Node] =>
+      [r.gateway ? "DNS (router)" : "DNS", h("span", {}, mono(r.ip), ` ${resolverLabel[r.kind]}`)])));
+  }
+  if (up.tunnels.length) {
+    out.push(h("h3", {}, "Other networks this computer is on"));
+    out.push(facts(up.tunnels.map((t): [string, Node] =>
+      [tunnelLabel[t.kind], h("span", {}, mono(t.name), " ", mono(t.addresses.join(", ")))])));
+  }
+  return out;
+}
+
 export function internetPanel(graph: Graph): HTMLElement {
   const s = graph.status;
   const c = s.connection;
@@ -214,6 +258,7 @@ export function internetPanel(graph: Graph): HTMLElement {
       ["Wi-Fi", c.ssid || "Not on Wi-Fi"],
       ["DNS", c.dns?.length ? mono(c.dns.join(", ")) : null],
     ]) : h("p", { class: "note" }, s.last_error ? `Not connected: ${s.last_error}` : "No active network."),
+    ...upstreamSection(graph),
     h("h3", {}, "Agent"),
     facts([
       ["Agreement", s.agreement_accepted ? "Accepted" : "Not accepted: Nodex is idle"],

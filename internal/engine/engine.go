@@ -26,6 +26,7 @@ import (
 	"github.com/SudoCod/nodex/internal/netinfo"
 	"github.com/SudoCod/nodex/internal/oui"
 	"github.com/SudoCod/nodex/internal/policy"
+	"github.com/SudoCod/nodex/internal/ssdp"
 	"github.com/SudoCod/nodex/internal/store"
 )
 
@@ -83,6 +84,9 @@ type Status struct {
 	LastScan         time.Time     `json:"last_scan"`
 	LastError        string        `json:"last_error,omitempty"`
 	Sweep            SweepStatus   `json:"sweep"`
+	// Upstream describes the path to the internet from local information;
+	// nil until the agreement is accepted.
+	Upstream *Upstream `json:"upstream"`
 }
 
 type hostname struct {
@@ -115,10 +119,11 @@ type Engine struct {
 
 	ask        announcers
 	announceMu sync.Mutex
-	announced  map[string]*announcement // by IP, written by the sweep
-	described  map[string]time.Time     // UPnP description URL -> last fetch; sweep goroutine only
-	upnp       map[string]*announcement // last UPnP description by IP; sweep goroutine only
-	netbios    map[string]netbiosName   // NetBIOS answers by MAC, guarded by announceMu
+	announced  map[string]*announcement    // by IP, written by the sweep
+	described  map[string]time.Time        // UPnP description URL -> last fetch; sweep goroutine only
+	upnp       map[string]*announcement    // last UPnP description by IP; sweep goroutine only
+	wan        map[string]*ssdp.WANService // gateway WAN services by description URL; sweep goroutine only
+	netbios    map[string]netbiosName      // NetBIOS answers by MAC, guarded by announceMu
 
 	activity  *activityLog
 	lastState map[string]string // guarded by mu; see traceState
@@ -151,6 +156,7 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 		announced: map[string]*announcement{},
 		described: map[string]time.Time{},
 		upnp:      map[string]*announcement{},
+		wan:       map[string]*ssdp.WANService{},
 		netbios:   map[string]netbiosName{},
 		activity:  newActivityLog(1000),
 	}
@@ -262,6 +268,12 @@ func (e *Engine) sweepAllowed() bool {
 	return !e.cfg.Passive && e.status.AgreementAccepted && e.status.CurrentMode == policy.ModeActive
 }
 
+func (e *Engine) agreed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.status.AgreementAccepted
+}
+
 func (e *Engine) networkChanged(ctx context.Context) bool {
 	info, err := netinfo.Detect(ctx)
 	e.mu.Lock()
@@ -296,17 +308,23 @@ func (e *Engine) refreshAndReport(ctx context.Context) {
 	network, info, err := e.scan(ctx)
 	netID := network.ID
 
+	var up *Upstream
+	if err == nil && e.agreed() {
+		up = localUpstream(info)
+	}
 	e.mu.Lock()
 	e.status.Scanning = false
 	e.status.LastScan = time.Now()
 	e.status.Connection = info
 	if err != nil {
 		e.status.LastError = err.Error()
+		e.status.Upstream = nil
 		e.status.CurrentNetworkID = 0
 		e.key = ""
 		e.info = nil
 	} else {
 		e.status.LastError = ""
+		e.status.Upstream = up
 		e.status.CurrentNetworkID = netID
 		e.status.CurrentMode = network.Mode
 		e.key = info.Key()
