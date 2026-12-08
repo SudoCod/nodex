@@ -151,6 +151,7 @@ no address is ever sent anywhere to look it up.
 | `-probe-rate`  | `2`                      | Maximum probes per second while learning (hard cap: 10)  |
 | `-sweep-every` | `30m`                    | Time between background sweep passes                     |
 | `-trace-target` | `1.1.1.1`               | Public IPv4 address to trace the route toward; `off` never traces |
+| `-routes-per-pass` | `3`                  | Routes to hosts this computer talks to learned per pass (max 10); `0` learns none |
 | `-v`           | `false`                  | Verbose logging                                          |
 
 ### Consent and discovery modes
@@ -206,6 +207,12 @@ Nodex learns networks **slowly** and never floods them.
   probes leave your network: the routers of your provider and beyond answer them. No root or
   admin rights are needed (Linux uses the same method as `tracepath`, Windows the same API as
   `tracert`, macOS runs `traceroute` one hop at a time). `-trace-target off` turns this off.
+- **Route learning** (active networks, with "record the hosts this computer talks to" on): in the
+  background it also traces the route to the hosts this computer **already talks to**, the same
+  way, to learn how packets reach them and which routers are in between. One trace at a time,
+  at most 3 destinations per pass (`-routes-per-pass`, 0 turns it off), each at most once a
+  week; then it looks up the routers' names (router names often say where they are), at most 32
+  per pass. It never picks hosts on its own.
 - **After each pass** (active networks only) it asks each device it knows for its NetBIOS name,
   the computer name Windows PCs, Samba servers and many NAS boxes answer to: one small UDP packet
   to port 137 of the device (like `nbtstat -A`), one device at a time at the probe rate, and at
@@ -310,6 +317,7 @@ version works without elevated privileges.
 - [x] Upstream map: remote hosts this computer talks to (from the OS connection table, opt-in)
 - [x] Upstream map: the route beyond the gateway (traceroute through the provider)
 - [x] Upstream map: who owns each public address (offline ASN database)
+- [x] Route learning: how packets reach each host this computer talks to, and the routers in between
 - [x] Upstream map in the 3D world: every organisation as its own platform (like a local network),
   with its servers, the routers on your route, and what's identified about each (service,
   region/city from host-name codes, what it's used for)

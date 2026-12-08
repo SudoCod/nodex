@@ -333,19 +333,39 @@ func TestRemoteNetworks(t *testing.T) {
 	_ = s.store.UpsertRemoteHost(ctx, n.ID, "203.0.113.20", "lhr48s27-in-f14.1e100.net", []string{"443"}, time.Now())
 	_ = s.store.UpsertRemoteHost(ctx, n.ID, "192.0.2.9", "", []string{"443"}, time.Now().Add(-time.Hour))
 
+	_ = s.store.SaveRoute(ctx, n.ID, store.Route{Dest: "203.0.113.20", Reached: true, At: time.Now(), Hops: []store.PathHop{
+		{Hop: 1, IP: "10.0.0.1"}, {Hop: 2}, {Hop: 3, IP: "198.51.100.9", RTTms: 6}, {Hop: 4, IP: "203.0.113.20"},
+	}})
+	_ = s.store.SetRouterName(ctx, n.ID, "198.51.100.9", "ae1.cr1.lhr2.example.net", time.Now())
+
 	rec := send(s, "GET", "/api/remote-networks", "")
-	var groups []RemoteNetworkView
-	if err := json.Unmarshal(rec.Body.Bytes(), &groups); err != nil {
+	var m RemoteMap
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	groups := m.Networks
+	gw := "gateway:" + strconv.FormatInt(n.ID, 10)
+	want := map[[2]string]bool{{gw, "198.51.100.9"}: true, {"198.51.100.9", "203.0.113.20"}: true}
+	for _, l := range m.Links {
+		delete(want, [2]string{l.From, l.To})
+	}
+	if len(want) != 0 {
+		t.Errorf("missing links %v in %+v", want, m.Links)
 	}
 	byKey := map[string]RemoteNetworkView{}
 	for _, g := range groups {
 		byKey[g.Key] = g
 	}
 	isp := byKey["as:64500"]
-	// Public address, the private provider hop (CGNAT) and the public hop; not the gateway.
-	if len(isp.Hosts) != 3 || isp.Hosts[0].Hop != 2 || isp.Hosts[1].Hop != 3 {
+	// Public address, the private provider hop (CGNAT), the public hop and
+	// the learned router; not the gateway.
+	if len(isp.Hosts) != 4 || isp.Hosts[0].Hop != 2 || isp.Hosts[1].Hop != 3 {
 		t.Fatalf("provider group: %+v", isp.Hosts)
+	}
+	for _, h := range isp.Hosts {
+		if h.IP == "198.51.100.9" && (h.Place == nil || h.Place.City != "London") {
+			t.Errorf("learned router not placed from its name: %+v", h)
+		}
 	}
 	cloud := byKey["as:64501"]
 	if len(cloud.Hosts) != 2 {
@@ -357,7 +377,7 @@ func TestRemoteNetworks(t *testing.T) {
 			web = h
 		}
 	}
-	if web.Product != "Google front end" || web.Place == nil || web.Place.City != "London" || !web.Online {
+	if web.Product != "Google front end" || web.Place == nil || web.Place.City != "London" || !web.Online || len(web.Route) != 1 {
 		t.Errorf("identified host: %+v", web)
 	}
 	if u := byKey["unknown"]; len(u.Hosts) != 1 || u.Hosts[0].Online {

@@ -41,6 +41,9 @@ func testEngine(cfg Config) *Engine {
 		trace: func(context.Context, trace.Options) (*trace.Result, error) {
 			panic("test traced a real route; set e.ask.trace")
 		},
+		reverse: func(context.Context, []net.IP) map[string]string {
+			panic("test sent real DNS queries; set e.ask.reverse")
+		},
 	}
 	return e
 }

@@ -147,10 +147,10 @@ func nameUse(name string) string {
 
 var (
 	awsRegion = regexp.MustCompile(`\.([a-z]{2}-[a-z]+-\d)\.compute\.amazonaws\.com$`)
-	// Location codes at the start of a label, followed by digits:
-	// "lhr48s27-in-f14.1e100.net", "server-…​.fra56.r.cloudfront.net".
-	// A bare code is accepted too ("lb.fra.example.com", "lb-…-iad.github.com").
-	labelCode = regexp.MustCompile(`(?:^|[.-])([a-z]{3})(?:\d{1,3}(?:[a-z]\d+)?)?(?:[.-])`)
+	// A location code is a whole label (or hyphen-separated part of one):
+	// three letters, optionally followed by a site number, as in
+	// "lhr48s27-in-f14.1e100.net", "fra56.r.cloudfront.net", "lb.fra.example.com".
+	labelCode = regexp.MustCompile(`^([a-z]{3})(?:\d{1,3}(?:[a-z]\d+)?)?$`)
 )
 
 func place(name string) *Place {
@@ -164,13 +164,20 @@ func place(name string) *Place {
 		return regionPlace(m[1])
 	}
 	// Never look at the top-level domain.
-	if i := strings.LastIndexByte(name, '.'); i > 0 {
-		name = name[:i+1]
+	labels := strings.Split(name, ".")
+	if len(labels) > 1 {
+		labels = labels[:len(labels)-1]
 	}
-	for _, m := range labelCode.FindAllStringSubmatch(name, -1) {
-		if p, ok := airports[strings.ToUpper(m[1])]; ok {
-			p.Code = strings.ToUpper(m[1])
-			return &p
+	for _, label := range labels {
+		for _, part := range strings.Split(label, "-") {
+			m := labelCode.FindStringSubmatch(part)
+			if m == nil {
+				continue
+			}
+			if p, ok := airports[strings.ToUpper(m[1])]; ok {
+				p.Code = strings.ToUpper(m[1])
+				return &p
+			}
 		}
 	}
 	return nil

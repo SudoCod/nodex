@@ -38,8 +38,12 @@ export function hostTitle(h: RemoteHostInfo): string {
   return h.place ? `${what} · ${h.place.city || h.place.code}` : what;
 }
 
+export function isRouter(h: RemoteHostInfo): boolean {
+  return !!h.hop || !!h.roles?.some((r) => r === "Your public address" || r.startsWith("Router"));
+}
+
 function hostType(h: RemoteHostInfo): DeviceType {
-  if (h.hop || h.roles?.includes("Your public address")) return "router";
+  if (isRouter(h)) return "router";
   return "server";
 }
 

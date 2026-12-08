@@ -2,7 +2,7 @@
 // internal/policy/policy.go: when you change what users agree to, bump both,
 // and every user is asked to accept again before Nodex resumes.
 
-export const POLICY_VERSION = "2026-12-08.7";
+export const POLICY_VERSION = "2026-12-08.8";
 
 export interface LegalSection {
   id: string;
@@ -60,6 +60,7 @@ export const sections: LegalSection[] = [
       "Also in active mode, once per pass, if the network's router describes its internet connection over UPnP, Nodex asks the router (and only the router) for its public internet address with one small request. It uses the answer to show how the network reaches the internet, for example whether your provider shares one address between customers.",
       "Also in active mode, after each pass, Nodex asks each device it has found for its NetBIOS name (the computer name Windows PCs, file servers and many network drives answer to): one small packet to the device, one device at a time at the same slow rate, at most once a day per device. It records only the name.",
       "Also in active mode, about every 6 hours, Nodex traces the route from your network to the internet, like the traceroute tool: one small packet per step toward a single public address (1.1.1.1 unless you choose another or turn it off), at the same slow rate, at most 16 steps. These packets leave your network, and the routers of your internet provider and beyond answer them. Nodex records which routers answered and how long they took.",
+      "If you also chose to record the internet hosts this computer talks to, then in active mode Nodex slowly learns how packets reach those hosts, the same way: one trace at a time, a few per pass, each host at most once a week, and it looks up the names of the routers on the way. It only traces hosts this computer already talks to; it never picks hosts on its own.",
       "Nodex never scans ports, guesses passwords, exploits devices, probes internet hosts or sends anything beyond the above.",
     ],
   },

@@ -195,6 +195,32 @@ var migrations = []string{
 	ALTER TABLE networks ADD COLUMN path_target TEXT NOT NULL DEFAULT '';
 	ALTER TABLE networks ADD COLUMN path_reached INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE networks ADD COLUMN path_at INTEGER NOT NULL DEFAULT 0;`,
+
+	// 7: routes to the hosts this computer talks to, learned in the
+	// background, and the names of the routers on them.
+	`CREATE TABLE routes (
+		network_id INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+		dest       TEXT    NOT NULL,
+		reached    INTEGER NOT NULL DEFAULT 0,
+		traced_at  INTEGER NOT NULL,
+		PRIMARY KEY (network_id, dest)
+	);
+	CREATE TABLE route_hops (
+		network_id INTEGER NOT NULL,
+		dest       TEXT    NOT NULL,
+		hop        INTEGER NOT NULL,
+		ip         TEXT    NOT NULL DEFAULT '',
+		rtt_ms     REAL    NOT NULL DEFAULT 0,
+		PRIMARY KEY (network_id, dest, hop),
+		FOREIGN KEY (network_id, dest) REFERENCES routes(network_id, dest) ON DELETE CASCADE
+	);
+	CREATE TABLE router_names (
+		network_id INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+		ip         TEXT    NOT NULL,
+		hostname   TEXT    NOT NULL DEFAULT '',
+		looked_at  INTEGER NOT NULL,
+		PRIMARY KEY (network_id, ip)
+	);`,
 }
 
 func (s *Store) migrate() error {
@@ -400,14 +426,129 @@ func (s *Store) SetPublicIP(ctx context.Context, networkID int64, ip, nat string
 }
 
 // ClearUpstream forgets what was learned beyond a network's gateway:
-// the public address and the route.
+// the public address, the routes and the routers' names.
 func (s *Store) ClearUpstream(ctx context.Context, networkID int64) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM path_hops WHERE network_id = ?`, networkID); err != nil {
 		return err
 	}
+	for _, q := range []string{`DELETE FROM route_hops WHERE network_id = ?`, `DELETE FROM routes WHERE network_id = ?`,
+		`DELETE FROM router_names WHERE network_id = ?`} {
+		if _, err := s.db.ExecContext(ctx, q, networkID); err != nil {
+			return err
+		}
+	}
 	_, err := s.db.ExecContext(ctx, `UPDATE networks SET public_ip = '', nat = '', public_ip_at = 0,
 		path_target = '', path_reached = 0, path_at = 0 WHERE id = ?`, networkID)
 	return err
+}
+
+// Route is a learned route from a network to one remote host.
+type Route struct {
+	Dest    string    `json:"dest"`
+	Reached bool      `json:"reached"`
+	At      time.Time `json:"at"`
+	Hops    []PathHop `json:"hops"`
+}
+
+// SaveRoute replaces the route from a network to route.Dest.
+func (s *Store) SaveRoute(ctx context.Context, networkID int64, r Route) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM routes WHERE network_id = ? AND dest = ?`, networkID, r.Dest); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO routes (network_id, dest, reached, traced_at) VALUES (?, ?, ?, ?)`,
+		networkID, r.Dest, r.Reached, ms(r.At)); err != nil {
+		return err
+	}
+	for _, h := range r.Hops {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO route_hops (network_id, dest, hop, ip, rtt_ms) VALUES (?, ?, ?, ?, ?)`,
+			networkID, r.Dest, h.Hop, h.IP, h.RTTms); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// RouteTimes returns when each destination's route was last traced.
+func (s *Store) RouteTimes(ctx context.Context, networkID int64) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT dest, traced_at FROM routes WHERE network_id = ?`, networkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var dest string
+		var at int64
+		if err := rows.Scan(&dest, &at); err != nil {
+			return nil, err
+		}
+		out[dest] = fromMS(at)
+	}
+	return out, rows.Err()
+}
+
+// ListRoutes returns every learned route of a network.
+func (s *Store) ListRoutes(ctx context.Context, networkID int64) ([]Route, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.dest, r.reached, r.traced_at, h.hop, h.ip, h.rtt_ms
+		FROM routes r LEFT JOIN route_hops h ON h.network_id = r.network_id AND h.dest = r.dest
+		WHERE r.network_id = ? ORDER BY r.dest, h.hop`, networkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Route{}
+	for rows.Next() {
+		var dest, ip sql.NullString
+		var reached bool
+		var at int64
+		var hop sql.NullInt64
+		var rtt sql.NullFloat64
+		if err := rows.Scan(&dest, &reached, &at, &hop, &ip, &rtt); err != nil {
+			return nil, err
+		}
+		if len(out) == 0 || out[len(out)-1].Dest != dest.String {
+			out = append(out, Route{Dest: dest.String, Reached: reached, At: fromMS(at), Hops: []PathHop{}})
+		}
+		if hop.Valid {
+			r := &out[len(out)-1]
+			r.Hops = append(r.Hops, PathHop{Hop: int(hop.Int64), IP: ip.String, RTTms: rtt.Float64})
+		}
+	}
+	return out, rows.Err()
+}
+
+// SetRouterName records a router's reverse-DNS name ("" if it has none).
+func (s *Store) SetRouterName(ctx context.Context, networkID int64, ip, hostname string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO router_names (network_id, ip, hostname, looked_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (network_id, ip) DO UPDATE SET hostname = excluded.hostname, looked_at = excluded.looked_at`,
+		networkID, ip, hostname, ms(at))
+	return err
+}
+
+// RouterNames returns the routers whose names were looked up, with when.
+func (s *Store) RouterNames(ctx context.Context, networkID int64) (map[string]string, map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ip, hostname, looked_at FROM router_names WHERE network_id = ?`, networkID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	names, at := map[string]string{}, map[string]time.Time{}
+	for rows.Next() {
+		var ip, name string
+		var t int64
+		if err := rows.Scan(&ip, &name, &t); err != nil {
+			return nil, nil, err
+		}
+		names[ip], at[ip] = name, fromMS(t)
+	}
+	return names, at, rows.Err()
 }
 
 // PathHop is one router on the route to the internet. IP is "" when the

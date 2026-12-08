@@ -405,7 +405,7 @@ export function remoteNetworkPanel(n: Network, graph: Graph): HTMLElement {
 }
 
 /** One host beyond the gateway. */
-export function remoteHostPanel(n: Network, deviceId: number, graph: Graph): HTMLElement | null {
+export function remoteHostPanel(n: Network, deviceId: number, graph: Graph, all: Network[] = []): HTMLElement | null {
   const g = n.remote!;
   if (deviceId === 0) return remoteNetworkPanel(n, graph);
   const x = findRemoteHost(n, deviceId);
@@ -427,9 +427,25 @@ export function remoteHostPanel(n: Network, deviceId: number, graph: Graph): HTM
       ["Ports", x.services?.length ? x.services.map(portLabel).join(", ") : null],
       ["Round trip", x.rtt_ms ? `${x.rtt_ms.toFixed(1)} ms (hop ${x.hop})` : null],
       ["Seen from", localNames.length ? localNames.join(", ") : null],
+      ["Route", x.route?.length ? `${x.route.length} router${x.route.length === 1 ? "" : "s"} between you and this host (highlighted)` : null],
       ["First seen", isSet(x.first_seen) ? `${when(x.first_seen)} (${ago(x.first_seen)})` : null],
       ["Last seen", isSet(x.last_seen) ? `${when(x.last_seen)} (${ago(x.last_seen)})` : null],
       ["Times seen", x.seen_count ? String(x.seen_count) : null],
     ]),
+    ...(x.route?.length ? [
+      h("h3", {}, "How packets get there"),
+      h("ol", { class: "timeline" },
+        h("li", {}, h("time", {}, "start"), "Your router"),
+        ...x.route.map((ip, i) => {
+          const owner = all.find((o) => o.remote?.hosts.some((r) => r.ip === ip));
+          const r = owner?.remote?.hosts.find((y) => y.ip === ip);
+          return h("li", {},
+            h("time", {}, `step ${i + 1}${r?.rtt_ms ? ` · ${r.rtt_ms.toFixed(1)} ms` : ""}`),
+            h("span", {}, mono(ip), ` ${owner?.name ?? ""}${r?.place ? ` · ${r.place.city || r.place.code}` : ""}`),
+            r?.hostname ? h("span", { class: "note" }, ` ${r.hostname}`) : null);
+        }),
+        h("li", {}, h("time", {}, "end"), mono(x.ip), ` ${hostTitle(x)}`)),
+      h("p", { class: "note" }, "Learned in the background, like tracert: one small probe per step, slowly."),
+    ] : []),
   );
 }

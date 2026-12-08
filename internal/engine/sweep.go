@@ -154,6 +154,13 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 			e.setSweep(func(s *SweepStatus) { s.Probes += traced })
 		}
 	}
+	// And slowly learn the routes to the hosts this computer talks to.
+	if stopped == "" && ctx.Err() == nil {
+		if learned := e.learnRoutes(ctx, e.Status().CurrentNetworkID, info.Key()); learned > 0 {
+			sent += learned
+			e.setSweep(func(s *SweepStatus) { s.Probes += learned })
+		}
+	}
 
 	e.setSweep(func(s *SweepStatus) {
 		s.Active = false

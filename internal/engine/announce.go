@@ -36,11 +36,13 @@ type announcers struct {
 	nbstat     func(context.Context, net.IP) (*netbios.Status, error)
 	externalIP func(context.Context, ssdp.WANService, net.IP) (net.IP, error)
 	trace      func(context.Context, trace.Options) (*trace.Result, error)
+	reverse    func(context.Context, []net.IP) map[string]string
 }
 
 var defaultAnnouncers = announcers{
 	browse: mdns.Browse, search: ssdp.Search, describe: ssdp.Describe, externalIP: ssdp.ExternalIP,
-	trace: trace.Trace,
+	trace:   trace.Trace,
+	reverse: discovery.ReverseDNS,
 	nbstat: func(ctx context.Context, ip net.IP) (*netbios.Status, error) {
 		return netbios.Query(ctx, ip, netbios.DefaultWait)
 	},

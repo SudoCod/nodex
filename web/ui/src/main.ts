@@ -1,19 +1,23 @@
 import "./style.css";
-import { api, displayName, type Consent, type Graph, type LiveMessage, type Network } from "./api";
+import { api, displayName, type Consent, type Graph, type LiveMessage, type Network, type RemoteLink } from "./api";
 
 /** Organisations beyond the gateway, as networks for the 3D world. */
 let remoteNets: Network[] = [];
+let remoteLinks: RemoteLink[] = [];
 let remoteLoadedAt = 0;
 async function loadRemote(force = false): Promise<void> {
   if (!graph?.status.agreement_accepted) {
     remoteNets = [];
+    remoteLinks = [];
   } else if (force || Date.now() - remoteLoadedAt > 20_000) {
     remoteLoadedAt = Date.now();
-    remoteNets = (await api.remoteNetworks()).map(remoteToNetwork);
+    const m = await api.remoteNetworks();
+    remoteNets = m.networks.map(remoteToNetwork);
+    remoteLinks = m.links;
   } else {
     return;
   }
-  world.setRemote(remoteNets);
+  world.setRemote(remoteNets, remoteLinks);
   renderPanel(false);
 }
 import { initConsole, onActivity, setConsoleStatus } from "./console";
@@ -221,7 +225,7 @@ function renderPanel(force = true): void {
     body = internetPanel(graph, actions);
   } else if (sel.networkId < 0) {
     const n = remoteNets.find((x) => x.id === sel.networkId);
-    if (n) body = sel.kind === "network" ? remoteNetworkPanel(n, graph) : remoteHostPanel(n, sel.deviceId, graph);
+    if (n) body = sel.kind === "network" ? remoteNetworkPanel(n, graph) : remoteHostPanel(n, sel.deviceId, graph, remoteNets);
   } else {
     const n = graph.networks.find((x) => x.id === sel.networkId);
     if (n && sel.kind === "network") {
@@ -276,6 +280,22 @@ function matches(): { label: string; meta: string; color: number; sel: Selection
           color: typeColor[d.type],
           sel: { kind: "device", networkId: n.id, deviceId: d.id },
         });
+      }
+    }
+  }
+  // Beyond the gateway: organisations and their hosts.
+  for (const n of remoteNets) {
+    const g = n.remote!;
+    if (`${n.name} ${g.owner?.name ?? ""} as${g.owner?.asn ?? ""}`.toLowerCase().includes(q)) {
+      out.push({ label: n.name, meta: `Beyond the gateway · ${n.meta ?? ""}`, color: colors.remote, sel: { kind: "network", networkId: n.id } });
+    }
+    for (const d of n.devices) {
+      if (d.is_gateway) continue;
+      const x = g.hosts.find((y) => y.ip === d.ip);
+      const hay = [d.name, d.ip, d.hostname, x?.product, x?.place?.city, x?.place?.code, ...(x?.uses ?? []), ...(x?.roles ?? [])]
+        .join(" ").toLowerCase();
+      if (hay.includes(q)) {
+        out.push({ label: d.name, meta: `${d.ip} · ${n.name}`, color: d.type === "router" ? colors.hop : colors.remote, sel: { kind: "device", networkId: n.id, deviceId: d.id } });
       }
     }
   }

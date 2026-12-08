@@ -171,6 +171,8 @@ export interface RemoteHostInfo {
   roles?: string[];
   hop?: number;
   rtt_ms?: number;
+  /** Routers (in order) on the learned route to this host. */
+  route?: string[];
   networks: number[];
   product?: string;
   uses?: string[];
@@ -179,6 +181,18 @@ export interface RemoteHostInfo {
   last_seen: string;
   seen_count: number;
   online: boolean;
+}
+
+/** A step between two routers on learned routes; "gateway:<id>" is a local router. */
+export interface RemoteLink {
+  from: string;
+  to: string;
+  count: number;
+}
+
+export interface RemoteMap {
+  networks: RemoteNetwork[];
+  links: RemoteLink[];
 }
 
 /** An organisation's network and the hosts of it Nodex knows. */
@@ -301,7 +315,7 @@ export const api = {
   withdraw: () => request<Consent>("/api/consent", { method: "DELETE" }),
   setMode: (networkId: number, mode: Exclude<NetworkMode, "">, authorized: boolean) =>
     request<Network>(`/api/networks/${networkId}/mode`, { method: "PUT", body: JSON.stringify({ mode, authorized }) }),
-  remoteNetworks: () => request<RemoteNetwork[]>("/api/remote-networks"),
+  remoteNetworks: () => request<RemoteMap>("/api/remote-networks"),
   path: (networkId: number) => request<RoutePath>(`/api/networks/${networkId}/path`),
   remoteHosts: (networkId: number, limit = 100) =>
     request<RemoteHost[]>(`/api/networks/${networkId}/remote-hosts?limit=${limit}`),

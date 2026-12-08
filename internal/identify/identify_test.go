@@ -25,6 +25,8 @@ func TestHost(t *testing.T) {
 		{"lb.fra.example.com", nil, "", "FRA", "Frankfurt", nil},
 		{"lb-198-51-100-7-iad.github.com", nil, "GitHub", "IAD", "Washington", nil},
 		{"example.sin", nil, "", "", "", nil}, // a top-level domain is not a place
+		{"be1.agg1.dxb1.example.net", nil, "", "DXB", "Dubai", nil},
+		{"ae7.cr2.lhr2.example.net", nil, "", "LHR", "London", nil},
 		{"", []string{"in:22"}, "", "", "", []string{"Remote shell (SSH) to this computer"}},
 		{"", []string{"49999", "bogus"}, "", "", "", nil},
 	}

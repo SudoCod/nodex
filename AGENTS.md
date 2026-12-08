@@ -85,12 +85,17 @@ Nodex only acts with the user's permission. Every change must preserve this.
 - Packets **MUST** only be sent on networks in `active` mode, and only when the agent was not
   started with `-passive`. Call `e.sweepAllowed()` immediately before sending, as
   `engine/sweep.go` does, so a mode switch stops traffic at once.
-- Traffic that leaves the local network is limited to **route tracing** (`internal/trace`): on
-  active networks only, toward one public target (`-trace-target`, `off` disables it), one probe
-  per hop through `discovery.Trickle`, at most 16 hops, stopping at the target or after 5 silent
-  hops, at most once per network every 6 hours. It must never probe a range of internet hosts,
-  ports or services. Anything else that sends packets beyond the local network needs a design
-  discussion.
+- Traffic that leaves the local network is limited to **route tracing** (`internal/trace`), on
+  active networks only, one probe per hop through `discovery.Trickle`, at most 16 hops, stopping
+  at the destination or after 5 silent hops, and `-trace-target off` disables all of it:
+  - the network's way out: toward one public target (`-trace-target`), at most every 6 hours;
+  - **route learning** (`engine/routes.go`): toward hosts this computer **already talks to**
+    (recorded remote hosts, so only with that opt-in on), one trace at a time, at most
+    `-routes-per-pass` (default 3, hard cap 10) per sweep pass, each destination at most once a
+    week. Routers on the way are named with reverse DNS (at most 32 per pass, once a week).
+
+  It must never choose destinations itself, probe a range of internet hosts, or touch ports or
+  services. Anything else that sends packets beyond the local network needs a design discussion.
 - Active mode **MUST** require the user's explicit confirmation that they own the network or have
   the owner's permission (`authorized: true`), checked in the API, not only in the UI.
 - Never add a way to skip, pre-accept, or auto-accept the agreement or the per-network decision

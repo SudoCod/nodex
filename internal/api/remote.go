@@ -20,6 +20,8 @@ type RemoteHostView struct {
 	Services []string `json:"services,omitempty"`
 	Roles    []string `json:"roles,omitempty"` // e.g. "Your public address", "DNS server", "Router on the route"
 	Hop      int      `json:"hop,omitempty"`   // position on the traced route
+	// Route is the routers (in order) on the way to this host, when learned.
+	Route    []string `json:"route,omitempty"`
 	RTTms    float64  `json:"rtt_ms,omitempty"`
 	Networks []int64  `json:"networks"` // local networks it was seen from
 	identify.Info
@@ -37,6 +39,20 @@ type RemoteNetworkView struct {
 	Hosts []RemoteHostView `json:"hosts"`
 }
 
+// RemoteLink is a step between two consecutive routers (or this network's
+// router and the first one) on learned routes.
+type RemoteLink struct {
+	From  string `json:"from"` // "gateway:<network id>" for a local router
+	To    string `json:"to"`
+	Count int    `json:"count"` // routes that take this step
+}
+
+// RemoteMap is everything known beyond the gateway.
+type RemoteMap struct {
+	Networks []RemoteNetworkView `json:"networks"`
+	Links    []RemoteLink        `json:"links"`
+}
+
 // remoteOnline is how recently a remote host must have been seen to count
 // as in use.
 const remoteOnline = 10 * time.Minute
@@ -52,6 +68,7 @@ func (s *Server) remoteNetworks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hosts := map[string]*RemoteHostView{}
+	links := map[[2]string]int{}
 	get := func(ip string) *RemoteHostView {
 		h := hosts[ip]
 		if h == nil {
@@ -113,6 +130,7 @@ func (s *Server) remoteNetworks(w http.ResponseWriter, r *http.Request) {
 			addRole(h, "Your public address")
 			h.Online = h.Online || current
 		}
+		prevHop := ""
 		if p, err := s.store.GetPath(ctx, n.ID); err == nil {
 			for _, hop := range p.Hops {
 				if hop.IP == "" || hop.IP == n.GatewayIP {
@@ -129,10 +147,52 @@ func (s *Server) remoteNetworks(w http.ResponseWriter, r *http.Request) {
 				if h.Hop == 0 {
 					h.Hop, h.RTTms = hop.Hop, hop.RTTms
 				}
+				if current {
+					if prevHop == "" {
+						prevHop = fmt.Sprintf("gateway:%d", n.ID)
+					}
+					links[[2]string{prevHop, hop.IP}]++
+					prevHop = hop.IP
+				}
 				if provider != nil && providerOf[hop.IP] == nil {
 					providerOf[hop.IP] = provider
 				}
 			}
+		}
+		routes, err := s.store.ListRoutes(ctx, n.ID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		routerNames, _, _ := s.store.RouterNames(ctx, n.ID)
+		for _, rt := range routes {
+			prev := fmt.Sprintf("gateway:%d", n.ID)
+			var chain []string
+			for _, hop := range rt.Hops {
+				if hop.IP == "" || hop.IP == n.GatewayIP {
+					continue // silent hops are skipped over; the router is drawn locally
+				}
+				if hop.IP != rt.Dest {
+					h := get(hop.IP)
+					addNet(h, n.ID)
+					addRole(h, "Router between you and the internet")
+					if h.Hostname == "" {
+						h.Hostname = routerNames[hop.IP]
+					}
+					if h.RTTms == 0 {
+						h.RTTms = hop.RTTms
+					}
+					if provider != nil && providerOf[hop.IP] == nil {
+						providerOf[hop.IP] = provider
+					}
+					chain = append(chain, hop.IP)
+				}
+				links[[2]string{prev, hop.IP}]++
+				prev = hop.IP
+			}
+			d := get(rt.Dest)
+			addNet(d, n.ID)
+			d.Route = chain
 		}
 		if current && st.Upstream != nil {
 			for _, rv := range st.Upstream.Resolvers {
@@ -191,7 +251,17 @@ func (s *Server) remoteNetworks(w http.ResponseWriter, r *http.Request) {
 		}
 		return out[i].Key < out[j].Key
 	})
-	s.writeJSON(w, out)
+	m := RemoteMap{Networks: out, Links: make([]RemoteLink, 0, len(links))}
+	for k, c := range links {
+		m.Links = append(m.Links, RemoteLink{From: k[0], To: k[1], Count: c})
+	}
+	sort.Slice(m.Links, func(i, j int) bool {
+		if m.Links[i].From != m.Links[j].From {
+			return m.Links[i].From < m.Links[j].From
+		}
+		return m.Links[i].To < m.Links[j].To
+	})
+	s.writeJSON(w, m)
 }
 
 func isPrivate(ip string) bool {

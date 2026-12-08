@@ -50,6 +50,8 @@ func run() error {
 	sweepEvery := flag.Duration("sweep-every", engine.DefaultSweepEvery, "time between background sweep passes")
 	traceTarget := flag.String("trace-target", engine.DefaultTraceTarget,
 		"public IPv4 address to trace the route to the internet toward, on active networks; \"off\" to never trace")
+	routesPerPass := flag.Int("routes-per-pass", engine.DefaultRoutesPerPass,
+		"routes to hosts this computer talks to that are learned per sweep pass, on active networks with remote-host recording on; 0 learns none")
 	verbose := flag.Bool("v", false, "verbose logging")
 	flag.Parse()
 
@@ -102,6 +104,7 @@ func run() error {
 		ProbeRate:       *probeRate,
 		SweepEvery:      *sweepEvery,
 		TraceTarget:     target,
+		RoutesPerPass:   min(max(*routesPerPass, 0), 10),
 	}, st, vendors, hub, log)
 	close(vendorsReady)
 

@@ -52,6 +52,9 @@ type Config struct {
 	TraceTarget net.IP
 	// TraceEvery is how often a network's route is traced again.
 	TraceEvery time.Duration
+	// RoutesPerPass is how many routes to hosts this computer talks to are
+	// learned per sweep pass; 0 learns none.
+	RoutesPerPass int
 }
 
 // Defaults.
