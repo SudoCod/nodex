@@ -31,7 +31,7 @@ jobs:
           fi
           git checkout -q FETCH_HEAD
           git log --oneline -1
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Format
@@ -96,7 +96,7 @@ jobs:
           git checkout -q FETCH_HEAD
       # Check against the latest Go release, which is what Nodex should be
       # built with. (The Go jobs above test the minimum version in go.mod.)
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           check-latest: true
