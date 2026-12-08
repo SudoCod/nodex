@@ -164,8 +164,8 @@ button.primary.busy svg { animation: spin 1s linear infinite; }
 .net-label .net-name { font-size: 18px; font-weight: 700; letter-spacing: .02em; }
 .net-label .net-meta { color: var(--muted); font-size: 12px; }
 .net-label.current .net-name { color: var(--accent); }
-.net-label.global .net-name { color: #ff8cbd; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 auto; }
-.net-label.global .net-meta { color: #c98aa8; }
+.net-label.global .net-name { color: #ffa64d; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 auto; }
+.net-label.global .net-meta { color: #c9a47e; }
 .legend .area { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; box-shadow: 0 0 6px currentColor; display: inline-block; }
 
 /* ----------------------------------------------------------------- legend */

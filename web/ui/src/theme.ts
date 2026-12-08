@@ -7,15 +7,15 @@ export const typeColor: Record<DeviceType, number> = {
   laptop: 0x6c8cff,
   desktop: 0x8a7dff,
   phone: 0xc17bff,
-  tablet: 0xe07bff,
-  tv: 0xff6fae,
+  tablet: 0x9f7aea,
+  tv: 0xdde3ee,
   printer: 0xffb84d,
   speaker: 0x37e0a8,
   camera: 0xff5d5d,
   console: 0xff8a3d,
   nas: 0xf5d547,
   iot: 0x7ee05a,
-  server: 0xff8fb8,
+  server: 0xffb547,
   unknown: 0x9aa4b8,
 };
 
@@ -52,11 +52,11 @@ export const colors = {
   // The two sides of the map: your local networks, and everything beyond
   // the gateway (organisations' networks on the internet).
   local: 0x38e1ff,
-  global: 0xff5fa2,
+  global: 0xff8a1f,
   // Beyond the gateway: routers on the route, DNS servers, remote networks.
   hop: 0x7cf0c8,
   dns: 0xb48cff,
-  remote: 0xff8fb8,
+  remote: 0xffb547,
   online: 0x3ddc84,
   offline: 0x4a5160,
   selection: 0xffffff,
