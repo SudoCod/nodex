@@ -85,8 +85,14 @@ Nodex only acts with the user's permission. Every change must preserve this.
 - Packets **MUST** only be sent on networks in `active` mode, and only when the agent was not
   started with `-passive`. Call `e.sweepAllowed()` immediately before sending, as
   `engine/sweep.go` does, so a mode switch stops traffic at once.
-- Traffic that leaves the local network is limited to **route tracing** (`internal/trace`), on
-  active networks only, one probe per hop through `discovery.Trickle`, at most 16 hops, stopping
+- Each network has **two modes**: the local mode (`mode`: pending/active/passive/ignored) gates
+  everything sent inside the network; the mode beyond the gateway (`upstream_mode`: passive by
+  default, active only with the user's acknowledgement, checked in the API) gates everything sent
+  past the router. Check `e.upstreamAllowed()` immediately before sending beyond the gateway, as
+  `e.sweepAllowed()` for local traffic. An unmonitored network (pending/ignored) sends nothing on
+  either side, and `-passive` stops both.
+- Traffic that leaves the local network is limited to **route tracing** (`internal/trace`), only
+  while the mode beyond the gateway is active, one probe per hop through `discovery.Trickle`, at most 16 hops, stopping
   at the destination or after 5 silent hops, and `-trace-target off` disables all of it:
   - the network's way out: toward one public target (`-trace-target`), at most every 6 hours;
   - **route learning** (`engine/routes.go`): toward hosts this computer **already talks to**

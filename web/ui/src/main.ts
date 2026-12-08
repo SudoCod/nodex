@@ -21,7 +21,7 @@ async function loadRemote(force = false): Promise<void> {
   renderPanel(false);
 }
 import { initConsole, onActivity, setConsoleStatus } from "./console";
-import { modalOpen, modeLabel, showAgreement, showLegal, showNetworkMode } from "./consent";
+import { modalOpen, modeLabel, showAgreement, showLegal, showNetworkMode, showUpstreamMode } from "./consent";
 import { $, h } from "./dom";
 import { devicePanel, internetPanel, networkPanel, remoteHostPanel, remoteNetworkPanel, type PanelActions } from "./panel";
 import { World, type Selection } from "./scene/world";
@@ -132,9 +132,11 @@ function renderStatus(): void {
   const c = s?.connection;
   const net = c ? c.ssid || c.interface : s?.last_error ? "Offline" : "Looking for a network…";
   if (!consent?.accepted) {
+    renderUpstreamPill(undefined);
     return setStatus("pending", net, "Agreement needed", "Nodex is idle until you accept the terms. Click to read them.");
   }
   const n = currentNetwork();
+  if (!s || !n) renderUpstreamPill(undefined);
   if (!s || !n) return setStatus(c ? "idle" : "offline", net, "", c ? `${c.ip} on ${c.interface}` : "");
 
   const sw = s.sweep;
@@ -148,7 +150,29 @@ function renderStatus(): void {
     ignored: `${where} Nodex records nothing about this network. Click to change.`,
   }[n.mode];
   setStatus(learning ? "learning" : n.mode || "pending", n.name, mode, title);
+  renderUpstreamPill(n);
 }
+
+/** Second pill: what Nodex may do beyond this network's gateway. */
+function renderUpstreamPill(n: Network | undefined): void {
+  const el = $("#upstream") as HTMLButtonElement;
+  if (!n || !consent?.accepted || n.mode === "" || n.mode === "ignored") {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const active = n.upstream_mode === "active";
+  el.className = `status-pill ${active ? "active" : "passive"}`;
+  el.querySelector(".mode")!.textContent = active ? "Learning routes" : "Passive";
+  el.title = active
+    ? "Beyond the gateway: Nodex slowly traces routes past your router, one probe per step. Click to change."
+    : "Beyond the gateway: Nodex sends nothing past your router. Click to change.";
+}
+
+$("#upstream").addEventListener("click", () => {
+  const n = currentNetwork();
+  if (n && consent) showUpstreamMode(n, { forcedPassive: consent.forced_passive, onDone: () => scheduleRefresh(0) });
+});
 
 // ------------------------------------------------------------ networks
 
@@ -199,6 +223,7 @@ const actions: PanelActions = {
   select: (s) => select(s),
   renamed: () => void refresh(),
   changeMode,
+  changeUpstreamMode: (n) => consent && showUpstreamMode(n, { forcedPassive: consent.forced_passive, onDone: () => scheduleRefresh(0) }),
   forgotten: () => {
     select(null);
     void refresh();

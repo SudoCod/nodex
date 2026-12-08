@@ -40,7 +40,7 @@ func (e *Engine) traceRoute(ctx context.Context, netID int64, key string) int {
 	if e.cfg.TraceTarget == nil || netID == 0 {
 		return 0
 	}
-	allowed := func() bool { return e.sweepAllowed() && e.currentKey() == key }
+	allowed := func() bool { return e.upstreamAllowed() && e.currentKey() == key }
 	if !allowed() {
 		return 0
 	}

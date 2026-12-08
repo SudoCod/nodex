@@ -71,7 +71,7 @@ export function remoteToNetwork(g: RemoteNetwork): Network {
   return {
     id, fingerprint: g.key, name: orgName(g), ssid: "", subnet: "", gateway_ip: "", gateway_mac: "", dns: [],
     first_seen: now, last_seen: now, scan_count: 0, device_count: devices.length, mode: "active", mode_set_at: now,
-    authorized: false, public_ip_at: "", devices, remote: g,
+    authorized: false, public_ip_at: "", upstream_mode: "passive", upstream_mode_set_at: "", devices, remote: g,
     meta: [g.owner ? `AS${g.owner.asn} ${handle(g.owner.name)}`.trim() : "", country, `${online}/${g.hosts.length} in use`].filter(Boolean).join(" · "),
   };
 }

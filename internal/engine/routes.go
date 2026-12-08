@@ -32,7 +32,7 @@ func (e *Engine) learnRoutes(ctx context.Context, netID int64, key string) int {
 	if e.cfg.TraceTarget == nil || e.cfg.RoutesPerPass <= 0 || netID == 0 || e.store == nil || !e.recordingConnections() {
 		return 0
 	}
-	allowed := func() bool { return e.sweepAllowed() && e.currentKey() == key && e.recordingConnections() }
+	allowed := func() bool { return e.upstreamAllowed() && e.currentKey() == key && e.recordingConnections() }
 	if !allowed() {
 		return 0
 	}

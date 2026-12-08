@@ -77,6 +77,7 @@ func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbac
 	s.mux.HandleFunc("PATCH /api/networks/{id}", s.renameNetwork)
 	s.mux.HandleFunc("DELETE /api/networks/{id}", s.forgetNetwork)
 	s.mux.HandleFunc("PUT /api/networks/{id}/mode", s.setMode)
+	s.mux.HandleFunc("PUT /api/networks/{id}/upstream-mode", s.setUpstreamMode)
 	s.mux.HandleFunc("GET /api/consent", s.getConsent)
 	s.mux.HandleFunc("POST /api/consent", s.acceptConsent)
 	s.mux.HandleFunc("DELETE /api/consent", s.withdrawConsent)
@@ -322,6 +323,69 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, events)
+}
+
+// setUpstreamMode sets what Nodex may do beyond a network's gateway.
+// Active needs the agreement, a monitored network, and the user's
+// acknowledgement that probes reach routers of other organisations.
+func (s *Server) setUpstreamMode(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Mode         string `json:"mode"`
+		Acknowledged bool   `json:"acknowledged"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	if !s.engine.Status().AgreementAccepted {
+		http.Error(w, "accept the agreement first", http.StatusForbidden)
+		return
+	}
+	mode, ok := policy.ParseUpstreamMode(body.Mode)
+	if !ok {
+		http.Error(w, "mode must be active or passive", http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	n, err := s.store.GetNetwork(ctx, id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if mode == policy.UpstreamActive {
+		if s.engine.Config().Passive {
+			http.Error(w, "the agent was started with -passive; restart it without -passive to allow active discovery", http.StatusConflict)
+			return
+		}
+		if !policy.RecordsDevices(n.Mode) {
+			http.Error(w, "choose active or passive for the local network first", http.StatusConflict)
+			return
+		}
+		if !body.Acknowledged {
+			http.Error(w, "active mode beyond the gateway requires acknowledging that probes reach other organisations' routers", http.StatusBadRequest)
+			return
+		}
+	}
+	now := time.Now()
+	if err := s.store.SetUpstreamMode(ctx, id, mode, now); err != nil {
+		s.fail(w, err)
+		return
+	}
+	detail := "Beyond the gateway set to passive (nothing is sent past the router)"
+	if mode == policy.UpstreamActive {
+		detail = "Beyond the gateway set to active (route tracing)"
+	}
+	if _, err := s.store.AddEvent(ctx, store.Event{NetworkID: id, Kind: "mode_changed", Detail: detail, At: now}); err != nil {
+		s.log.Warn("could not record mode change", "err", err)
+	}
+	s.log.Info("upstream mode changed", "network", id, "mode", mode)
+	s.hub.Publish(engine.Message{Type: "mode_changed", NetworkID: id, Detail: detail})
+	s.engine.SetUpstreamMode(id, mode)
+	s.getNetwork(w, r)
 }
 
 func (s *Server) getPath(w http.ResponseWriter, r *http.Request) {
@@ -584,6 +648,12 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
+		// An unmonitored network sends nothing beyond the gateway either.
+		if err := s.store.SetUpstreamMode(ctx, id, policy.UpstreamPassive, now); err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.engine.SetUpstreamMode(id, policy.UpstreamPassive)
 	}
 	detail := "Set to " + modeDescriptions[mode]
 	if _, err := s.store.AddEvent(ctx, store.Event{NetworkID: id, Kind: "mode_changed", Detail: detail, At: now}); err != nil {

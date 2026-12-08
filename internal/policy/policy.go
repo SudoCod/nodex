@@ -6,7 +6,7 @@ package policy
 // Privacy Notice (their text lives in web/ui/src/legal.ts). Changing the
 // documents in a way users must agree to again means bumping this value in
 // both places; users are then asked to accept again before Nodex resumes.
-const Version = "2026-12-08.8"
+const Version = "2026-12-09"
 
 // Network modes. A network starts as ModePending until the user decides.
 const (
@@ -47,4 +47,26 @@ func ParseMode(m string) (string, bool) {
 // RecordsDevices reports whether devices are stored in this mode.
 func RecordsDevices(m string) bool {
 	return m == ModeActive || m == ModePassive
+}
+
+// Modes beyond the gateway (route tracing), chosen separately from the
+// local network's mode. New networks start passive.
+const (
+	// UpstreamPassive: nothing is sent past the router.
+	UpstreamPassive = "passive"
+	// UpstreamActive: the user turned on route tracing beyond the gateway
+	// for this network. It only applies while the network is monitored
+	// (local mode active or passive).
+	UpstreamActive = "active"
+)
+
+// ParseUpstreamMode returns the constant matching user input.
+func ParseUpstreamMode(m string) (string, bool) {
+	switch m {
+	case UpstreamActive:
+		return UpstreamActive, true
+	case UpstreamPassive:
+		return UpstreamPassive, true
+	}
+	return "", false
 }

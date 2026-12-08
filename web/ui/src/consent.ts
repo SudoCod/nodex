@@ -1,7 +1,7 @@
 // Agreement, per-network permission and legal dialogs.
-import { api, type Consent, type Network, type NetworkMode } from "./api";
+import { api, type Consent, type Network, type NetworkMode, type UpstreamMode } from "./api";
 import { h, when } from "./dom";
-import { LEGAL_NOTICE, modeInfo, POLICY_VERSION, sections, type LegalSection } from "./legal";
+import { LEGAL_NOTICE, modeInfo, POLICY_VERSION, sections, upstreamModeInfo, type LegalSection } from "./legal";
 
 type Mode = Exclude<NetworkMode, "">;
 
@@ -168,7 +168,7 @@ export function showNetworkMode(
   ].filter(Boolean) as string[][];
 
   const m = modal(h("div", {},
-    h("div", { class: "eyebrow" }, opts.isNew ? "New network" : "Discovery mode"),
+    h("div", { class: "eyebrow" }, opts.isNew ? "New network" : "Local network"),
     h("h2", {}, opts.isNew ? `You joined ${network.name}` : `What may Nodex do on ${network.name}?`),
     h("dl", { class: "facts compact" }, ...facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", { class: "mono" }, v)])),
     opts.isNew
@@ -176,6 +176,7 @@ export function showNetworkMode(
       : null,
     h("div", { class: "modes" }, ...cards),
     authorizeBox,
+    h("p", { class: "note" }, "This is about your local network only. What Nodex may do beyond the gateway (tracing routes on the internet) is a separate choice, passive until you change it."),
     h("details", { class: "explain" },
       h("summary", {}, "What's the difference, and which should I choose?"),
       h("p", {}, "Choose ", h("b", {}, "Learn actively"), " only on a network you own, such as your home network, or where the owner has allowed it."),
@@ -199,6 +200,72 @@ export function showNetworkMode(
     confirm.disabled = true;
     try {
       await api.setMode(network.id, choice, choice === "active" && authorize.input.checked);
+      m.close();
+      opts.onDone();
+    } catch (err) {
+      error.hidden = false;
+      error.textContent = (err as Error).message;
+      confirm.disabled = false;
+    }
+  });
+  update();
+}
+
+/** What Nodex may do beyond a network's gateway: a choice separate from the local mode. */
+export function showUpstreamMode(network: Network, opts: { forcedPassive: boolean; onDone: () => void }): void {
+  let choice: UpstreamMode = network.upstream_mode;
+  const error = h("p", { class: "error", hidden: true });
+  const ack = check("I understand that these probes leave my network and reach routers run by my internet provider and other organisations, and I'm allowed to send them from this network.", () => update());
+  ack.input.checked = network.upstream_mode === "active";
+  const ackBox = h("div", { class: "authorize" }, ack.el);
+  const confirm = h("button", { class: "primary", type: "button" }, "Save") as HTMLButtonElement;
+  const unmonitored = network.mode === "" || network.mode === "ignored";
+
+  const cards = (["passive", "active"] as const).map((mode) => {
+    const info = upstreamModeInfo[mode];
+    const disabled = mode === "active" && (opts.forcedPassive || unmonitored);
+    const input = h("input", { type: "radio", name: "upstream", value: mode, disabled }) as HTMLInputElement;
+    input.checked = choice === mode;
+    input.addEventListener("change", () => {
+      choice = mode;
+      update();
+    });
+    return h("label", { class: `mode-card ${mode}${disabled ? " disabled" : ""}` },
+      input,
+      h("div", {},
+        h("div", { class: "mode-title" }, info.title, h("span", { class: "tag" }, info.tag)),
+        h("p", {}, info.description),
+        disabled
+          ? h("p", { class: "note" }, opts.forcedPassive ? "Unavailable: the agent was started with -passive." : "Choose active or passive for the local network first.")
+          : null,
+      ),
+    );
+  });
+  const update = () => {
+    ackBox.hidden = choice !== "active";
+    confirm.disabled = choice === "active" && !ack.input.checked;
+    cards.forEach((c) => c.classList.toggle("selected", (c.querySelector("input") as HTMLInputElement).checked));
+  };
+
+  const m = modal(h("div", {},
+    h("div", { class: "eyebrow" }, "Beyond the gateway"),
+    h("h2", {}, `What may Nodex do past the router of ${network.name}?`),
+    h("p", { class: "lead" }, "This is separate from the local network's mode. Passive sends nothing past your router; active slowly traces routes to learn what lies between you and the hosts you use."),
+    h("div", { class: "modes" }, ...cards),
+    ackBox,
+    legalNotice(),
+    error,
+    h("div", { class: "modal-actions" },
+      h("span", { class: "spacer" }),
+      h("button", { class: "ghost", type: "button", onclick: () => m.close() }, "Cancel"),
+      confirm,
+    ),
+  ), { wide: true });
+
+  confirm.addEventListener("click", async () => {
+    confirm.disabled = true;
+    try {
+      await api.setUpstreamMode(network.id, choice, choice === "active" && ack.input.checked);
       m.close();
       opts.onDone();
     } catch (err) {

@@ -43,6 +43,10 @@ type Network struct {
 	PublicIP   string    `json:"public_ip,omitempty"`
 	NAT        string    `json:"nat,omitempty"`
 	PublicIPAt time.Time `json:"public_ip_at"`
+	// UpstreamMode is the user's decision for beyond the gateway (see
+	// package policy): "passive" unless they turned on route tracing.
+	UpstreamMode      string    `json:"upstream_mode"`
+	UpstreamModeSetAt time.Time `json:"upstream_mode_set_at"`
 }
 
 // Device is a host seen on a network.
@@ -221,6 +225,10 @@ var migrations = []string{
 		looked_at  INTEGER NOT NULL,
 		PRIMARY KEY (network_id, ip)
 	);`,
+
+	// 8: a separate mode beyond the gateway; every network starts passive.
+	`ALTER TABLE networks ADD COLUMN upstream_mode TEXT NOT NULL DEFAULT 'passive';
+	ALTER TABLE networks ADD COLUMN upstream_mode_set_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func (s *Store) migrate() error {
@@ -314,17 +322,20 @@ func (s *Store) UpsertNetwork(ctx context.Context, o NetworkObservation, at time
 const networkCols = `n.id, n.fingerprint, n.name, n.ssid, n.subnet, n.gateway_ip, n.gateway_mac, n.dns,
 	n.first_seen, n.last_seen, n.scan_count,
 	(SELECT COUNT(*) FROM devices d WHERE d.network_id = n.id), n.mode, n.mode_set_at, n.authorized,
-	n.public_ip, n.nat, n.public_ip_at`
+	n.public_ip, n.nat, n.public_ip_at, n.upstream_mode, n.upstream_mode_set_at`
 
 type scanner interface{ Scan(...any) error }
 
 func scanNetwork(r scanner) (Network, error) {
 	var n Network
 	var dns string
-	var first, last, modeAt, publicAt int64
+	var first, last, modeAt, publicAt, upAt int64
 	err := r.Scan(&n.ID, &n.Fingerprint, &n.Name, &n.SSID, &n.Subnet, &n.GatewayIP, &n.GatewayMAC, &dns,
 		&first, &last, &n.ScanCount, &n.DeviceCount, &n.Mode, &modeAt, &n.Authorized,
-		&n.PublicIP, &n.NAT, &publicAt)
+		&n.PublicIP, &n.NAT, &publicAt, &n.UpstreamMode, &upAt)
+	if upAt > 0 {
+		n.UpstreamModeSetAt = fromMS(upAt)
+	}
 	if publicAt > 0 {
 		n.PublicIPAt = fromMS(publicAt)
 	}
@@ -378,6 +389,18 @@ func (s *Store) RenameNetwork(ctx context.Context, id int64, name string) error 
 func (s *Store) SetNetworkMode(ctx context.Context, id int64, mode string, authorized bool, at time.Time) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE networks SET mode = ?, authorized = ?, mode_set_at = ? WHERE id = ?`,
 		mode, authorized, ms(at), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetUpstreamMode records the user's decision for beyond a network's gateway.
+func (s *Store) SetUpstreamMode(ctx context.Context, id int64, mode string, at time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE networks SET upstream_mode = ?, upstream_mode_set_at = ? WHERE id = ?`, mode, ms(at), id)
 	if err != nil {
 		return err
 	}

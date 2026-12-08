@@ -172,7 +172,18 @@ Nodex never decides on its own to scan a network.
    | **Passive only** | Reads this computer's network tables. **Sends nothing.** Finds fewer devices. | Networks you don't control: work, school, hotels, public Wi-Fi |
    | **Don't monitor** | Records nothing about the network's devices, and deletes any it had. | Anywhere you'd rather Nodex keep nothing |
 
-   The mode button in the top bar shows the current network's mode and changes it. Every
+   **Beyond the gateway** is a separate choice for each network, next to the local mode:
+
+   | Mode | What Nodex does past your router |
+   |------|----------------------------------|
+   | **Passive** (default) | Sends nothing past the router. Still shows what this computer already knows: the DNS servers it uses and, if you record them, the hosts it talks to and who owns them. |
+   | **Learn the routes** | Traces the route out of the network and, if you record the hosts this computer talks to, slowly learns the route to each of them (see below). Requires you to acknowledge that these probes reach routers run by your provider and other organisations. |
+
+   So a network can be passive locally but learn routes beyond the gateway, or the other way
+   round. Not monitoring a network (or leaving it undecided) sends nothing on either side.
+
+   The two pills in the top bar show the current network's local mode and its mode beyond the
+   gateway, and change them. Every
    decision is recorded with a timestamp in the network's activity log. **Forget network**
    deletes everything about a network.
 3. **`-passive`** starts the agent in passive mode for every network; active mode can't be
@@ -201,13 +212,13 @@ Nodex learns networks **slowly** and never floods them.
   description, it asks the router for its public address with one small UPnP request
   (`GetExternalIPAddress`) sent to the router itself. This shows whether the network is behind
   carrier-grade or double NAT, and a change of public address is recorded in the history.
-- **Every 6 hours** (active networks only) it traces the route to the internet, like
+- **Every 6 hours** (only with beyond the gateway set to "learn the routes") it traces the route out, like
   `traceroute`: one small probe per hop toward `-trace-target` (1.1.1.1 by default), at the
   probe rate, at most 16 hops, stopping at the target or after 5 hops that don't answer. These
   probes leave your network: the routers of your provider and beyond answer them. No root or
   admin rights are needed (Linux uses the same method as `tracepath`, Windows the same API as
   `tracert`, macOS runs `traceroute` one hop at a time). `-trace-target off` turns this off.
-- **Route learning** (active networks, with "record the hosts this computer talks to" on): in the
+- **Route learning** (beyond the gateway set to "learn the routes", with "record the hosts this computer talks to" on): in the
   background it also traces the route to the hosts this computer **already talks to**, the same
   way, to learn how packets reach them and which routers are in between. One trace at a time,
   at most 3 destinations per pass (`-routes-per-pass`, 0 turns it off), each at most once a
@@ -270,6 +281,7 @@ Set `NODEX_URL` to point the dev server at an agent elsewhere.
 | `GET /api/networks/{id}`             | One network                         |
 | `PATCH /api/networks/{id}`           | Rename: `{"name": "..."}`           |
 | `PUT /api/networks/{id}/mode`        | Set mode: `{"mode": "active"\|"passive"\|"ignored", "authorized": true}` |
+| `PUT /api/networks/{id}/upstream-mode` | Beyond the gateway: `{"mode": "active"\|"passive", "acknowledged": true}` |
 | `DELETE /api/networks/{id}`          | Forget a network and all its data   |
 | `GET /api/consent`                   | Agreement version and whether it's accepted |
 | `POST /api/consent`                  | Accept: `{"version", "terms", "authorized_use", "privacy"}` |

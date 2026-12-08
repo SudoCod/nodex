@@ -26,6 +26,8 @@ func TestParseTraceTarget(t *testing.T) {
 	}
 }
 
+// routeEngine returns an engine on a test network with the given local
+// mode; beyond the gateway is active unless the test changes it.
 func routeEngine(t *testing.T, mode string) (*Engine, *store.Store, int64, string) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -40,6 +42,7 @@ func routeEngine(t *testing.T, mode string) (*Engine, *store.Store, int64, strin
 	e.key = info.Key()
 	e.status.AgreementAccepted = true
 	e.status.CurrentMode = mode
+	e.status.UpstreamMode = policy.UpstreamActive
 	e.status.CurrentNetworkID = n.ID
 	return e, st, n.ID, info.Key()
 }
@@ -77,15 +80,77 @@ func TestTraceRouteRecordsAndWaits(t *testing.T) {
 }
 
 func TestTraceRouteNeedsActiveModeAndTarget(t *testing.T) {
-	for _, mode := range []string{policy.ModePending, policy.ModePassive, policy.ModeIgnored} {
+	// Unmonitored networks never trace, whatever the mode beyond the gateway.
+	for _, mode := range []string{policy.ModePending, policy.ModeIgnored} {
 		e, _, id, key := routeEngine(t, mode)
 		if sent := e.traceRoute(context.Background(), id, key); sent != 0 { // testEngine's trace panics if called
 			t.Errorf("mode %q: sent %d", mode, sent)
 		}
 	}
+	// Beyond the gateway passive: no tracing, even with the local network active.
+	e0, _, id0, key0 := routeEngine(t, policy.ModeActive)
+	e0.status.UpstreamMode = policy.UpstreamPassive
+	if sent := e0.traceRoute(context.Background(), id0, key0); sent != 0 {
+		t.Errorf("traced with beyond-the-gateway passive: %d", sent)
+	}
 	e, _, id, key := routeEngine(t, policy.ModeActive)
 	e.cfg.TraceTarget = nil // -trace-target off
 	if sent := e.traceRoute(context.Background(), id, key); sent != 0 {
 		t.Errorf("traced with tracing off: %d", sent)
+	}
+}
+
+// The two modes are independent: a passive local network can still trace
+// beyond the gateway when the user turned that on, and the reverse.
+func TestModesAreIndependent(t *testing.T) {
+	tests := []struct {
+		local, upstream   string
+		wantLocal, wantUp bool
+	}{
+		{policy.ModeActive, policy.UpstreamActive, true, true},
+		{policy.ModeActive, policy.UpstreamPassive, true, false},
+		{policy.ModePassive, policy.UpstreamActive, false, true},
+		{policy.ModePassive, policy.UpstreamPassive, false, false},
+		{policy.ModeIgnored, policy.UpstreamActive, false, false},
+		{policy.ModePending, policy.UpstreamActive, false, false},
+	}
+	for _, tt := range tests {
+		e := testEngine(Config{})
+		e.status.AgreementAccepted = true
+		e.status.CurrentMode, e.status.UpstreamMode = tt.local, tt.upstream
+		if got := e.sweepAllowed(); got != tt.wantLocal {
+			t.Errorf("%s/%s: local allowed %v", tt.local, tt.upstream, got)
+		}
+		if got := e.upstreamAllowed(); got != tt.wantUp {
+			t.Errorf("%s/%s: upstream allowed %v", tt.local, tt.upstream, got)
+		}
+	}
+	// -passive and a withdrawn agreement stop both.
+	e := testEngine(Config{Passive: true})
+	e.status.AgreementAccepted = true
+	e.status.CurrentMode, e.status.UpstreamMode = policy.ModeActive, policy.UpstreamActive
+	if e.anyActive() {
+		t.Error("-passive must stop both sides")
+	}
+	e2 := testEngine(Config{})
+	e2.status.CurrentMode, e2.status.UpstreamMode = policy.ModeActive, policy.UpstreamActive
+	if e2.anyActive() {
+		t.Error("without the agreement nothing may be sent")
+	}
+}
+
+// A sweep pass on a passive local network with beyond the gateway active
+// sends no local probes but does trace.
+func TestSweepPassUpstreamOnly(t *testing.T) {
+	e, _, _, _ := routeEngine(t, policy.ModePassive)
+	e.nudge = func(net.IP) { t.Error("probed the passive local network") }
+	traced := false
+	e.ask.trace = func(_ context.Context, o trace.Options) (*trace.Result, error) {
+		traced = true
+		return &trace.Result{Target: o.Target, Sent: 1, Hops: []trace.Hop{{TTL: 1, IP: o.Target}}, Reached: true}, nil
+	}
+	e.sweepPass(context.Background(), announceInfo())
+	if !traced {
+		t.Error("didn't trace with beyond the gateway active")
 	}
 }

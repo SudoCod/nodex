@@ -50,6 +50,9 @@ export interface Network {
   mode_set_at: string;
   /** The user confirmed they own the network or have permission to scan it. */
   authorized: boolean;
+  /** What Nodex may do beyond this network's gateway (route tracing); "passive" by default. */
+  upstream_mode: UpstreamMode;
+  upstream_mode_set_at: string;
   /** The router's public (upstream) address, as it reported over UPnP. */
   public_ip?: string;
   nat?: NatKind;
@@ -93,6 +96,7 @@ export interface Upstream {
 }
 
 export type NetworkMode = "" | "active" | "passive" | "ignored";
+export type UpstreamMode = "active" | "passive";
 
 export interface Consent {
   version: string;
@@ -126,6 +130,7 @@ export interface Status {
   passive: boolean;
   agreement_accepted: boolean;
   current_mode: NetworkMode;
+  upstream_mode: UpstreamMode;
   sweep: SweepStatus;
   scanning: boolean;
   current_network_id: number;
@@ -321,6 +326,8 @@ export const api = {
     request<RemoteHost[]>(`/api/networks/${networkId}/remote-hosts?limit=${limit}`),
   setRecordConnections: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/settings/record-connections", { method: "PUT", body: JSON.stringify({ enabled }) }),
+  setUpstreamMode: (networkId: number, mode: UpstreamMode, acknowledged: boolean) =>
+    request<Network>(`/api/networks/${networkId}/upstream-mode`, { method: "PUT", body: JSON.stringify({ mode, acknowledged }) }),
   forget: (networkId: number) => request<void>(`/api/networks/${networkId}`, { method: "DELETE" }),
   rename: (networkId: number, name: string) =>
     request<Network>(`/api/networks/${networkId}`, { method: "PATCH", body: JSON.stringify({ name }) }),

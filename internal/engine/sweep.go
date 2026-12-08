@@ -18,9 +18,9 @@ func (e *Engine) sweepLoop(ctx context.Context) {
 		info := e.currentInfo()
 		var wait time.Duration
 		switch {
-		case !e.sweepAllowed():
-			// Not agreed, or the user chose passive / not monitored for
-			// this network: probe nothing. Start fresh once allowed.
+		case !e.anyActive():
+			// Not agreed, or the user chose passive (on both sides) or not
+			// monitored for this network: probe nothing. Start fresh once allowed.
 			lastKey = ""
 			e.setSweep(func(s *SweepStatus) { s.NextPass = time.Time{} })
 			select {
@@ -46,7 +46,7 @@ func (e *Engine) sweepLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-e.sweepKick:
-				if info = e.currentInfo(); info == nil || !e.sweepAllowed() {
+				if info = e.currentInfo(); info == nil || !e.anyActive() {
 					continue
 				}
 			case <-time.After(min(wait, e.cfg.CheckInterval)):
@@ -63,20 +63,70 @@ func (e *Engine) sweepLoop(ctx context.Context) {
 	}
 }
 
-// sweepPass probes every address of the subnet that the OS doesn't already
-// know, one at a time at the configured rate. It stops if the machine moves
-// to another network.
+// sweepPass runs one learning pass: the local network if its mode is
+// active, then beyond the gateway if that mode is active. Each side checks
+// its own permission before every packet.
 func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
+	start := time.Now()
+	e.setSweep(func(s *SweepStatus) {
+		*s = SweepStatus{Active: true, Rate: e.cfg.ProbeRate, LastPass: s.LastPass}
+	})
+	e.hub.Publish(Message{Type: "sweep_started"})
+
+	sent, stopped := 0, ""
+	if e.sweepAllowed() {
+		sent, stopped = e.localPass(ctx, info)
+	} else {
+		e.trace("sweep", "info", 0, "Local network is passive: nothing is sent inside it.")
+	}
+	if ctx.Err() == nil && e.currentKey() == info.Key() {
+		if e.upstreamAllowed() {
+			// The network's way out, at most every TraceEvery, then slowly
+			// the routes to the hosts this computer talks to.
+			if traced := e.traceRoute(ctx, e.Status().CurrentNetworkID, info.Key()); traced > 0 {
+				sent += traced
+				e.setSweep(func(s *SweepStatus) { s.Probes += traced })
+			}
+			if ctx.Err() == nil {
+				if learned := e.learnRoutes(ctx, e.Status().CurrentNetworkID, info.Key()); learned > 0 {
+					sent += learned
+					e.setSweep(func(s *SweepStatus) { s.Probes += learned })
+				}
+			}
+		} else {
+			e.trace("route", "info", 0, "Beyond the gateway is passive: nothing is sent past the router.")
+		}
+	}
+
+	e.setSweep(func(s *SweepStatus) {
+		s.Active = false
+		s.LastPass = time.Now()
+		s.NextPass = s.LastPass.Add(e.cfg.SweepEvery)
+	})
+	e.triggerRefresh()
+	e.hub.Publish(Message{Type: "sweep_complete"})
+	took := time.Since(start).Round(time.Second)
+	if stopped != "" {
+		e.trace("sweep", "warn", 0, "Local pass stopped after %d probe(s): %s.", sent, stopped)
+	} else if ctx.Err() == nil {
+		e.trace("sweep", "ok", 0, "Pass finished: %d probe(s) in %s. Quiet until the next pass at %s.",
+			sent, took, time.Now().Add(e.cfg.SweepEvery).Format("15:04"))
+	}
+	e.log.Info("sweep pass finished", "probes", sent, "took", took, "next_in", e.cfg.SweepEvery)
+}
+
+// localPass learns the local network: it asks devices to describe
+// themselves, then probes every address of the subnet that the OS doesn't
+// already know, one at a time at the configured rate. It stops if the
+// machine moves or the local mode is no longer active, and returns the
+// packets sent and why it stopped ("" if it finished).
+func (e *Engine) localPass(ctx context.Context, info *netinfo.Info) (int, string) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	hosts := discovery.Hosts(info.CIDR, info.IP)
 	known := e.knownIPs(ctx)
-	start := time.Now()
-	e.setSweep(func(s *SweepStatus) {
-		*s = SweepStatus{Active: true, Total: len(hosts), Rate: e.cfg.ProbeRate, LastPass: s.LastPass}
-	})
-	e.hub.Publish(Message{Type: "sweep_started"})
+	e.setSweep(func(s *SweepStatus) { s.Total = len(hosts) })
 	e.log.Info("learning network", "addresses", len(hosts), "probes_per_second", e.cfg.ProbeRate)
 	e.trace("sweep", "info", 0, "Learning pass started on %s: %d addresses, at most %g probe(s) per second.",
 		info.Subnet(), len(hosts), e.cfg.ProbeRate)
@@ -147,37 +197,7 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 			e.setSweep(func(s *SweepStatus) { s.Probes += asked })
 		}
 	}
-	// Then, at most every TraceEvery, trace the route to the internet.
-	if stopped == "" && ctx.Err() == nil {
-		if traced := e.traceRoute(ctx, e.Status().CurrentNetworkID, info.Key()); traced > 0 {
-			sent += traced
-			e.setSweep(func(s *SweepStatus) { s.Probes += traced })
-		}
-	}
-	// And slowly learn the routes to the hosts this computer talks to.
-	if stopped == "" && ctx.Err() == nil {
-		if learned := e.learnRoutes(ctx, e.Status().CurrentNetworkID, info.Key()); learned > 0 {
-			sent += learned
-			e.setSweep(func(s *SweepStatus) { s.Probes += learned })
-		}
-	}
-
-	e.setSweep(func(s *SweepStatus) {
-		s.Active = false
-		s.LastPass = time.Now()
-		s.NextPass = s.LastPass.Add(e.cfg.SweepEvery)
-	})
-	e.triggerRefresh()
-	e.hub.Publish(Message{Type: "sweep_complete"})
-	took := time.Since(start).Round(time.Second)
-	if stopped != "" {
-		e.trace("sweep", "warn", 0, "Pass stopped after %d probe(s): %s.", sent, stopped)
-	} else if ctx.Err() == nil {
-		e.trace("sweep", "ok", 0, "Pass finished: %d probe(s) in %s. Quiet until the next pass at %s.",
-			sent, took, time.Now().Add(e.cfg.SweepEvery).Format("15:04"))
-	}
-	e.log.Info("sweep pass finished", "probes", sent, "skipped", len(hosts)-sent,
-		"took", time.Since(start).Round(time.Second), "next_in", e.cfg.SweepEvery)
+	return sent, stopped
 }
 
 func (e *Engine) knownIPs(ctx context.Context) map[string]bool {

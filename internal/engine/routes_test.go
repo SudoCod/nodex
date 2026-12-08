@@ -74,13 +74,15 @@ func TestLearnRoutesNeedsPermission(t *testing.T) {
 		name   string
 		mode   string
 		record bool
+		up     string
 	}{
-		{"passive", policy.ModePassive, true},
-		{"pending", policy.ModePending, true},
-		{"recording off", policy.ModeActive, false},
+		{"beyond the gateway passive", policy.ModeActive, true, policy.UpstreamPassive},
+		{"pending", policy.ModePending, true, policy.UpstreamActive},
+		{"recording off", policy.ModeActive, false, policy.UpstreamActive},
 	} {
 		e, st, id, key := routeEngine(t, tc.mode)
 		e.status.RecordConnections = tc.record
+		e.status.UpstreamMode = tc.up
 		_ = st.UpsertRemoteHost(ctx, id, "203.0.113.20", "", []string{"443"}, time.Now())
 		// testEngine's trace and reverse panic if called.
 		if sent := e.learnRoutes(ctx, id, key); sent != 0 {

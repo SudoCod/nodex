@@ -384,3 +384,38 @@ func TestRemoteNetworks(t *testing.T) {
 		t.Errorf("unknown group: %+v", u.Hosts)
 	}
 }
+
+func TestSetUpstreamMode(t *testing.T) {
+	s := newServer(t)
+	ctx := t.Context()
+	n, _, _ := s.store.UpsertNetwork(ctx, store.NetworkObservation{Fingerprint: "f", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	id := strconv.FormatInt(n.ID, 10)
+	url := "/api/networks/" + id + "/upstream-mode"
+
+	if got, _ := s.store.GetNetwork(ctx, n.ID); got.UpstreamMode != "passive" {
+		t.Fatalf("new networks must start passive beyond the gateway, got %q", got.UpstreamMode)
+	}
+	if rec := send(s, "PUT", url, `{"mode":"active","acknowledged":true}`); rec.Code != http.StatusForbidden {
+		t.Errorf("before agreement: %d", rec.Code)
+	}
+	s.engine.SetAgreement(true)
+	if rec := send(s, "PUT", url, `{"mode":"active","acknowledged":true}`); rec.Code != http.StatusConflict {
+		t.Errorf("undecided local network: %d", rec.Code)
+	}
+	send(s, "PUT", "/api/networks/"+id+"/mode", `{"mode":"passive"}`)
+	if rec := send(s, "PUT", url, `{"mode":"active"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("without acknowledgement: %d", rec.Code)
+	}
+	if rec := send(s, "PUT", url, `{"mode":"loud","acknowledged":true}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid mode: %d", rec.Code)
+	}
+	// A passive local network may still be active beyond the gateway.
+	if rec := send(s, "PUT", url, `{"mode":"active","acknowledged":true}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"upstream_mode":"active"`) {
+		t.Errorf("active: %d %s", rec.Code, rec.Body.String())
+	}
+	// Not monitoring the network turns it off.
+	send(s, "PUT", "/api/networks/"+id+"/mode", `{"mode":"ignored"}`)
+	if got, _ := s.store.GetNetwork(ctx, n.ID); got.UpstreamMode != "passive" {
+		t.Errorf("ignored network still active beyond the gateway")
+	}
+}

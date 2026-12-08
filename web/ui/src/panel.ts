@@ -10,6 +10,7 @@ export interface PanelActions {
   select(selection: Selection): void;
   renamed(): void;
   changeMode(network: Network): void;
+  changeUpstreamMode(network: Network): void;
   forgotten(): void;
 }
 
@@ -160,6 +161,7 @@ export function networkPanel(n: Network, current: boolean, actions: PanelActions
     ),
     h("h3", {}, "Discovery mode"),
     modeSection(n, actions),
+    upstreamModeSection(n, actions),
     gateway ? h("div", { class: "actions", style: "margin-top:14px" },
       h("button", { class: "ghost", type: "button", onclick: () => actions.select({ kind: "device", networkId: n.id, deviceId: gateway.id }) }, "Inspect router"),
     ) : null,
@@ -175,6 +177,22 @@ const modeText: Record<string, [string, string]> = {
   ignored: ["Not monitored", "Nodex keeps nothing about this network's devices."],
 };
 
+function upstreamModeSection(n: Network, actions: PanelActions): HTMLElement | null {
+  if (n.mode === "" || n.mode === "ignored") return null;
+  const active = n.upstream_mode === "active";
+  return h("div", { class: `mode-box ${active ? "active" : "passive"}` },
+    h("div", { class: "mode-title" }, active ? "Beyond the gateway: learning routes" : "Beyond the gateway: passive"),
+    h("p", {}, active
+      ? "Slowly traces routes past your router, one probe per step, to learn what lies between you and the hosts you use."
+      : "Sends nothing past your router. Shows only what this computer already knows about the hosts it connects to."),
+    n.upstream_mode_set_at && !n.upstream_mode_set_at.startsWith("0001") && !n.upstream_mode_set_at.startsWith("1970")
+      ? h("p", { class: "note" }, `Chosen on ${when(n.upstream_mode_set_at)}.`)
+      : null,
+    h("div", { class: "actions" },
+      h("button", { class: "ghost", type: "button", onclick: () => actions.changeUpstreamMode(n) }, "Change beyond-the-gateway mode")),
+  );
+}
+
 function modeSection(n: Network, actions: PanelActions): HTMLElement {
   const [title, text] = modeText[n.mode];
   return h("div", { class: `mode-box ${n.mode || "pending"}` },
@@ -187,7 +205,7 @@ function modeSection(n: Network, actions: PanelActions): HTMLElement {
             : `Chosen on ${when(n.mode_set_at)}.`)
       : null,
     h("div", { class: "actions" },
-      h("button", { class: "ghost", type: "button", onclick: () => actions.changeMode(n) }, n.mode ? "Change mode" : "Decide now"),
+      h("button", { class: "ghost", type: "button", onclick: () => actions.changeMode(n) }, n.mode ? "Change local mode" : "Decide now"),
       h("button", {
         class: "ghost danger",
         type: "button",
