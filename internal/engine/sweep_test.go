@@ -16,6 +16,7 @@ import (
 	"github.com/SudoCod/nodex/internal/netinfo"
 	"github.com/SudoCod/nodex/internal/policy"
 	"github.com/SudoCod/nodex/internal/ssdp"
+	"github.com/SudoCod/nodex/internal/trace"
 )
 
 // testEngine returns an engine whose network operations are all fakes, so
@@ -36,6 +37,9 @@ func testEngine(cfg Config) *Engine {
 		},
 		externalIP: func(context.Context, ssdp.WANService, net.IP) (net.IP, error) {
 			panic("test asked a real router; set e.ask.externalIP")
+		},
+		trace: func(context.Context, trace.Options) (*trace.Result, error) {
+			panic("test traced a real route; set e.ask.trace")
 		},
 	}
 	return e

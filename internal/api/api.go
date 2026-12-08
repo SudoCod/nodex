@@ -57,6 +57,7 @@ func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbac
 	s.mux.HandleFunc("GET /api/networks/{id}/devices", s.listDevices)
 	s.mux.HandleFunc("GET /api/networks/{id}/events", s.listEvents)
 	s.mux.HandleFunc("GET /api/networks/{id}/remote-hosts", s.listRemoteHosts)
+	s.mux.HandleFunc("GET /api/networks/{id}/path", s.getPath)
 	s.mux.HandleFunc("PUT /api/settings/record-connections", s.setRecordConnections)
 	s.mux.HandleFunc("POST /api/scan", s.scan)
 	s.mux.HandleFunc("GET /api/stream", s.stream)
@@ -292,6 +293,19 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, events)
+}
+
+func (s *Server) getPath(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	p, err := s.store.GetPath(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, p)
 }
 
 func (s *Server) listRemoteHosts(w http.ResponseWriter, r *http.Request) {
@@ -531,7 +545,7 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		if err := s.store.ClearPublicIP(ctx, id); err != nil {
+		if err := s.store.ClearInternetSide(ctx, id); err != nil {
 			s.fail(w, err)
 			return
 		}

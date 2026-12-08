@@ -435,7 +435,7 @@ button.icon:disabled { opacity: .6; cursor: default; }
 .console-body .ln.detail { color: #8b97b3; }
 .console-body .ln.ok .msg { color: #8be0b0; }
 .console-body .ln.warn .msg { color: #ffd27a; }
-.console-body .ln.op-probe .op, .console-body .ln.op-mdns .op, .console-body .ln.op-ssdp .op, .console-body .ln.op-upnp .op, .console-body .ln.op-netbios .op { color: var(--wired); }
+.console-body .ln.op-probe .op, .console-body .ln.op-mdns .op, .console-body .ln.op-ssdp .op, .console-body .ln.op-upnp .op, .console-body .ln.op-netbios .op, .console-body .ln.op-route .op { color: var(--wired); }
 .console-body .ln.op-sweep .op { color: var(--accent); }
 .console-body .ln.op-mode .op, .console-body .ln.op-agent .op { color: #a08cff; }
 .console-body .ln.empty { display: block; color: var(--faint); }

@@ -147,6 +147,13 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 			e.setSweep(func(s *SweepStatus) { s.Probes += asked })
 		}
 	}
+	// Then, at most every TraceEvery, trace the route to the internet.
+	if stopped == "" && ctx.Err() == nil {
+		if traced := e.traceRoute(ctx, e.Status().CurrentNetworkID, info.Key()); traced > 0 {
+			sent += traced
+			e.setSweep(func(s *SweepStatus) { s.Probes += traced })
+		}
+	}
 
 	e.setSweep(func(s *SweepStatus) {
 		s.Active = false

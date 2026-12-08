@@ -47,6 +47,11 @@ type Config struct {
 	SweepEvery time.Duration
 	// HostnameTTL is how long a reverse-DNS result is reused.
 	HostnameTTL time.Duration
+	// TraceTarget is where the route to the internet is traced toward;
+	// nil never traces.
+	TraceTarget net.IP
+	// TraceEvery is how often a network's route is traced again.
+	TraceEvery time.Duration
 }
 
 // Defaults.
@@ -129,6 +134,7 @@ type Engine struct {
 	described  map[string]time.Time        // UPnP description URL -> last fetch; sweep goroutine only
 	upnp       map[string]*announcement    // last UPnP description by IP; sweep goroutine only
 	wan        map[string]*ssdp.WANService // gateway WAN services by description URL; sweep goroutine only
+	traced     map[string]time.Time        // last route trace by network key; sweep goroutine only
 	netbios    map[string]netbiosName      // NetBIOS answers by MAC, guarded by announceMu
 
 	activity  *activityLog
@@ -150,6 +156,9 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 	if cfg.HostnameTTL <= 0 {
 		cfg.HostnameTTL = DefaultHostnameTTL
 	}
+	if cfg.TraceEvery <= 0 {
+		cfg.TraceEvery = DefaultTraceEvery
+	}
 	return &Engine{
 		cfg: cfg, store: st, vendors: vendors, hub: hub, log: log,
 		nudge:     discovery.Nudge,
@@ -164,6 +173,7 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 		described: map[string]time.Time{},
 		upnp:      map[string]*announcement{},
 		wan:       map[string]*ssdp.WANService{},
+		traced:    map[string]time.Time{},
 		netbios:   map[string]netbiosName{},
 		activity:  newActivityLog(1000),
 	}

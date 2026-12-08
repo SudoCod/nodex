@@ -46,6 +46,8 @@ func run() error {
 	probeRate := flag.Float64("probe-rate", engine.DefaultProbeRate,
 		fmt.Sprintf("maximum probes per second while learning a network (capped at %g)", discovery.MaxProbeRate))
 	sweepEvery := flag.Duration("sweep-every", engine.DefaultSweepEvery, "time between background sweep passes")
+	traceTarget := flag.String("trace-target", engine.DefaultTraceTarget,
+		"public IPv4 address to trace the route to the internet toward, on active networks; \"off\" to never trace")
 	verbose := flag.Bool("v", false, "verbose logging")
 	flag.Parse()
 
@@ -77,6 +79,11 @@ func run() error {
 		}
 	}
 
+	target, err := engine.ParseTraceTarget(*traceTarget)
+	if err != nil {
+		return err
+	}
+
 	hub := engine.NewHub()
 	// Rescan once a freshly downloaded vendor database is ready, so vendors
 	// appear without waiting for the next scheduled scan.
@@ -91,6 +98,7 @@ func run() error {
 		RefreshInterval: *interval,
 		ProbeRate:       *probeRate,
 		SweepEvery:      *sweepEvery,
+		TraceTarget:     target,
 	}, st, vendors, hub, log)
 	close(vendorsReady)
 

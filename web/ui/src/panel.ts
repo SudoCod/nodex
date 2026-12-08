@@ -241,6 +241,41 @@ function upstreamSection(graph: Graph): Node[] {
   return out;
 }
 
+const hopKind: Record<string, string> = {
+  this_computer: "",
+  local: "your router",
+  private: "private network (router or provider)",
+  carrier_nat: "provider (shared addresses)",
+  public: "",
+};
+
+function routeSection(graph: Graph): Node[] {
+  const id = graph.status.current_network_id;
+  if (!graph.status.agreement_accepted || !id) return [];
+  const list = h("ol", { class: "timeline" }, h("li", { class: "note" }, "Loading…"));
+  api.path(id).then((p) => {
+    if (!p.target) {
+      list.replaceChildren(h("li", { class: "note" }, "Not traced yet. On networks set to active, Nodex traces the route every few hours, one probe per hop."));
+      return;
+    }
+    list.replaceChildren(
+      ...p.hops.map((hop) => h("li", {},
+        h("time", {}, hop.ip ? `hop ${hop.hop} · ${hop.rtt_ms.toFixed(1)} ms` : `hop ${hop.hop}`),
+        hop.ip ? h("span", {}, mono(hop.ip), " ", hopLabel(hop.ip, p.target)) : h("span", { class: "note" }, "didn't answer"))),
+      h("li", { class: "note" }, `${p.reached ? "Reached" : "Toward"} ${p.target}, traced ${ago(p.at)}.`),
+    );
+  }).catch(() => list.replaceChildren(h("li", { class: "note" }, "Could not load the route.")));
+  return [h("h3", {}, "Route to the internet"), list];
+}
+
+/** A rough description of a hop from its address alone. */
+function hopLabel(ip: string, target: string): string {
+  if (ip === target) return "destination";
+  if (ip.startsWith("100.") && Number(ip.split(".")[1]) >= 64 && Number(ip.split(".")[1]) < 128) return hopKind.carrier_nat;
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return hopKind.private;
+  return "";
+}
+
 function remoteHostsSection(graph: Graph, actions: PanelActions): Node[] {
   const s = graph.status;
   if (!s.agreement_accepted) return [];
@@ -295,6 +330,7 @@ export function internetPanel(graph: Graph, actions: PanelActions): HTMLElement 
       ["DNS", c.dns?.length ? mono(c.dns.join(", ")) : null],
     ]) : h("p", { class: "note" }, s.last_error ? `Not connected: ${s.last_error}` : "No active network."),
     ...upstreamSection(graph),
+    ...routeSection(graph),
     ...remoteHostsSection(graph, actions),
     h("h3", {}, "Agent"),
     facts([

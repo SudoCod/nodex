@@ -30,6 +30,7 @@ internal/
   arp/                reads the OS ARP table (Linux /proc, macOS/BSD `arp -an`, Windows `arp -a`)
   discovery/          Hosts(), Nudge(), Trickle() (rate-limited sweep), ReverseDNS()
   mdns/               Browse(): ≤3 mDNS packets, answers read on the shared mDNS port for seconds
+  trace/              Trace(): one paced probe per hop toward a public target (no root; per-OS probe)
   ssdp/               Search() (one M-SEARCH), Describe() (safe fetch of a device's UPnP XML),
                       ExternalIP() (one SOAP request asking the router for its public address)
   netbios/            Query(): one unicast Node Status packet to a host's UDP 137, reads its name
@@ -82,6 +83,12 @@ Nodex only acts with the user's permission. Every change must preserve this.
 - Packets **MUST** only be sent on networks in `active` mode, and only when the agent was not
   started with `-passive`. Call `e.sweepAllowed()` immediately before sending, as
   `engine/sweep.go` does, so a mode switch stops traffic at once.
+- Traffic that leaves the local network is limited to **route tracing** (`internal/trace`): on
+  active networks only, toward one public target (`-trace-target`, `off` disables it), one probe
+  per hop through `discovery.Trickle`, at most 16 hops, stopping at the target or after 5 silent
+  hops, at most once per network every 6 hours. It must never probe a range of internet hosts,
+  ports or services. Anything else that sends packets beyond the local network needs a design
+  discussion.
 - Active mode **MUST** require the user's explicit confirmation that they own the network or have
   the owner's permission (`authorized: true`), checked in the API, not only in the UI.
 - Never add a way to skip, pre-accept, or auto-accept the agreement or the per-network decision

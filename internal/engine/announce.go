@@ -11,6 +11,7 @@ import (
 	"github.com/SudoCod/nodex/internal/netbios"
 	"github.com/SudoCod/nodex/internal/netinfo"
 	"github.com/SudoCod/nodex/internal/ssdp"
+	"github.com/SudoCod/nodex/internal/trace"
 )
 
 // announcement is what a device said about itself over mDNS or UPnP.
@@ -34,10 +35,12 @@ type announcers struct {
 	describe   func(context.Context, string, net.IP) (*ssdp.Description, error)
 	nbstat     func(context.Context, net.IP) (*netbios.Status, error)
 	externalIP func(context.Context, ssdp.WANService, net.IP) (net.IP, error)
+	trace      func(context.Context, trace.Options) (*trace.Result, error)
 }
 
 var defaultAnnouncers = announcers{
 	browse: mdns.Browse, search: ssdp.Search, describe: ssdp.Describe, externalIP: ssdp.ExternalIP,
+	trace: trace.Trace,
 	nbstat: func(ctx context.Context, ip net.IP) (*netbios.Status, error) {
 		return netbios.Query(ctx, ip, netbios.DefaultWait)
 	},

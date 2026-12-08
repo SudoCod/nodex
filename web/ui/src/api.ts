@@ -131,6 +131,20 @@ export interface Status {
   record_connections: boolean;
 }
 
+export interface PathHop {
+  hop: number;
+  /** "" when this hop didn't answer. */
+  ip: string;
+  rtt_ms: number;
+}
+
+export interface RoutePath {
+  target: string;
+  reached: boolean;
+  at: string;
+  hops: PathHop[];
+}
+
 export interface RemoteHost {
   id: number;
   network_id: number;
@@ -217,6 +231,7 @@ export const api = {
   withdraw: () => request<Consent>("/api/consent", { method: "DELETE" }),
   setMode: (networkId: number, mode: Exclude<NetworkMode, "">, authorized: boolean) =>
     request<Network>(`/api/networks/${networkId}/mode`, { method: "PUT", body: JSON.stringify({ mode, authorized }) }),
+  path: (networkId: number) => request<RoutePath>(`/api/networks/${networkId}/path`),
   remoteHosts: (networkId: number, limit = 100) =>
     request<RemoteHost[]>(`/api/networks/${networkId}/remote-hosts?limit=${limit}`),
   setRecordConnections: (enabled: boolean) =>

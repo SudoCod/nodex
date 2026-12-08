@@ -147,6 +147,7 @@ downloads the IEEE vendor database (about 4 MB) into the data directory.
 | `-interval`    | `1m`                     | How often to read the local ARP table (sends no packets) |
 | `-probe-rate`  | `2`                      | Maximum probes per second while learning (hard cap: 10)  |
 | `-sweep-every` | `30m`                    | Time between background sweep passes                     |
+| `-trace-target` | `1.1.1.1`               | Public IPv4 address to trace the route toward; `off` never traces |
 | `-v`           | `false`                  | Verbose logging                                          |
 
 ### Consent and discovery modes
@@ -196,6 +197,12 @@ Nodex learns networks **slowly** and never floods them.
   description, it asks the router for its public address with one small UPnP request
   (`GetExternalIPAddress`) sent to the router itself. This shows whether the network is behind
   carrier-grade or double NAT, and a change of public address is recorded in the history.
+- **Every 6 hours** (active networks only) it traces the route to the internet, like
+  `traceroute`: one small probe per hop toward `-trace-target` (1.1.1.1 by default), at the
+  probe rate, at most 16 hops, stopping at the target or after 5 hops that don't answer. These
+  probes leave your network: the routers of your provider and beyond answer them. No root or
+  admin rights are needed (Linux uses the same method as `tracepath`, Windows the same API as
+  `tracert`, macOS runs `traceroute` one hop at a time). `-trace-target off` turns this off.
 - **After each pass** (active networks only) it asks each device it knows for its NetBIOS name,
   the computer name Windows PCs, Samba servers and many NAS boxes answer to: one small UDP packet
   to port 137 of the device (like `nbtstat -A`), one device at a time at the probe rate, and at
@@ -259,6 +266,7 @@ Set `NODEX_URL` to point the dev server at an agent elsewhere.
 | `DELETE /api/consent`                | Withdraw the agreement (stops discovery) |
 | `GET /api/networks/{id}/devices`     | Devices on a network                |
 | `GET /api/networks/{id}/events`      | Change history (`?limit=`)          |
+| `GET /api/networks/{id}/path`         | Last traced route to the internet   |
 | `GET /api/networks/{id}/remote-hosts` | Internet hosts this computer talked to on that network (`?limit=`) |
 | `PUT /api/settings/record-connections` | Record remote hosts: `{"enabled": true\|false}`; `false` deletes them |
 | `POST /api/scan`                     | Start a scan now                    |
@@ -296,7 +304,7 @@ version works without elevated privileges.
 - [x] Internet side, part 1: DNS servers, VPN / Tailscale / virtual interfaces, the router's
   public address and NAT type
 - [x] Internet side, part 2: remote hosts this computer talks to (from the OS connection table, opt-in)
-- [ ] Internet side, part 3: the path to the internet (traceroute to the provider)
+- [x] Internet side, part 3: the path to the internet (traceroute to the provider)
 - [ ] Internet side, part 4: who owns each public address (offline ASN database)
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection

@@ -266,3 +266,18 @@ func TestAllowHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestGetPath(t *testing.T) {
+	s := newServer(t)
+	ctx := t.Context()
+	n, _, _ := s.store.UpsertNetwork(ctx, store.NetworkObservation{Fingerprint: "f", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	_ = s.store.SavePath(ctx, n.ID, store.Path{Target: "198.51.100.53", At: time.Now(), Hops: []store.PathHop{{Hop: 1, IP: "10.0.0.1"}}})
+	rec := send(s, "GET", "/api/networks/"+strconv.FormatInt(n.ID, 10)+"/path", "")
+	var p store.Path
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || p.Target != "198.51.100.53" || len(p.Hops) != 1 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(s, "GET", "/api/networks/999/path", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown network: %d", rec.Code)
+	}
+}

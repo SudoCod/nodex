@@ -181,6 +181,18 @@ var migrations = []string{
 		UNIQUE (network_id, ip)
 	);
 	CREATE INDEX remote_hosts_network_seen ON remote_hosts (network_id, last_seen DESC);`,
+
+	// 6: the route from the network to the internet (traceroute).
+	`CREATE TABLE path_hops (
+		network_id INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+		hop        INTEGER NOT NULL,
+		ip         TEXT    NOT NULL DEFAULT '',
+		rtt_ms     REAL    NOT NULL DEFAULT 0,
+		PRIMARY KEY (network_id, hop)
+	);
+	ALTER TABLE networks ADD COLUMN path_target TEXT NOT NULL DEFAULT '';
+	ALTER TABLE networks ADD COLUMN path_reached INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE networks ADD COLUMN path_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func (s *Store) migrate() error {
@@ -385,10 +397,89 @@ func (s *Store) SetPublicIP(ctx context.Context, networkID int64, ip, nat string
 	return old, err
 }
 
-// ClearPublicIP forgets what was learned about a network's internet side.
-func (s *Store) ClearPublicIP(ctx context.Context, networkID int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE networks SET public_ip = '', nat = '', public_ip_at = 0 WHERE id = ?`, networkID)
+// ClearInternetSide forgets what was learned about a network's internet
+// side: the public address and the route.
+func (s *Store) ClearInternetSide(ctx context.Context, networkID int64) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM path_hops WHERE network_id = ?`, networkID); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE networks SET public_ip = '', nat = '', public_ip_at = 0,
+		path_target = '', path_reached = 0, path_at = 0 WHERE id = ?`, networkID)
 	return err
+}
+
+// PathHop is one router on the route to the internet. IP is "" when the
+// hop didn't answer.
+type PathHop struct {
+	Hop   int     `json:"hop"`
+	IP    string  `json:"ip"`
+	RTTms float64 `json:"rtt_ms"`
+}
+
+// Path is the last traced route from a network to the internet.
+type Path struct {
+	Target  string    `json:"target"`
+	Reached bool      `json:"reached"`
+	At      time.Time `json:"at"`
+	Hops    []PathHop `json:"hops"`
+}
+
+// SavePath replaces a network's route.
+func (s *Store) SavePath(ctx context.Context, networkID int64, p Path) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE networks SET path_target = ?, path_reached = ?, path_at = ? WHERE id = ?`,
+		p.Target, p.Reached, ms(p.At), networkID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM path_hops WHERE network_id = ?`, networkID); err != nil {
+		return err
+	}
+	for _, h := range p.Hops {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO path_hops (network_id, hop, ip, rtt_ms) VALUES (?, ?, ?, ?)`,
+			networkID, h.Hop, h.IP, h.RTTms); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// GetPath returns a network's last traced route (empty if never traced).
+func (s *Store) GetPath(ctx context.Context, networkID int64) (Path, error) {
+	var p Path
+	var at int64
+	err := s.db.QueryRowContext(ctx, `SELECT path_target, path_reached, path_at FROM networks WHERE id = ?`, networkID).
+		Scan(&p.Target, &p.Reached, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	if err != nil {
+		return p, err
+	}
+	if at > 0 {
+		p.At = fromMS(at)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT hop, ip, rtt_ms FROM path_hops WHERE network_id = ? ORDER BY hop`, networkID)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	p.Hops = []PathHop{}
+	for rows.Next() {
+		var h PathHop
+		if err := rows.Scan(&h.Hop, &h.IP, &h.RTTms); err != nil {
+			return p, err
+		}
+		p.Hops = append(p.Hops, h)
+	}
+	return p, rows.Err()
 }
 
 // RemoteHost is an internet host this computer talked to while on a
