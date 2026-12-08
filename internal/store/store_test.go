@@ -164,3 +164,24 @@ func TestModesSettingsAndDeletion(t *testing.T) {
 		t.Errorf("network not deleted")
 	}
 }
+
+func TestAnnouncedDetailsAreKept(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	n, _, _ := s.UpsertNetwork(ctx, NetworkObservation{Fingerprint: "abc", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	mac := "00:11:22:33:44:55"
+	d, _, err := s.UpsertDevice(ctx, n.ID, DeviceObservation{MAC: mac, IP: "10.0.0.5", Name: "Living Room TV",
+		Model: "Example TV", Manufacturer: "Example", Services: []string{"_airplay._tcp", "upnp:MediaRenderer"}}, time.Now())
+	if err != nil || d.Name != "Living Room TV" || len(d.Services) != 2 {
+		t.Fatalf("insert: %+v %v", d, err)
+	}
+	// A later refresh without announcements must not erase them.
+	d, _, _ = s.UpsertDevice(ctx, n.ID, DeviceObservation{MAC: mac, IP: "10.0.0.5"}, time.Now())
+	if d.Name != "Living Room TV" || d.Model != "Example TV" || d.Manufacturer != "Example" || len(d.Services) != 2 {
+		t.Fatalf("details lost: %+v", d)
+	}
+	devs, _ := s.ListDevices(ctx, n.ID)
+	if len(devs) != 1 || devs[0].Services[1] != "upnp:MediaRenderer" {
+		t.Fatalf("list: %+v", devs)
+	}
+}

@@ -25,6 +25,17 @@ func TestClassify(t *testing.T) {
 		{"unknown", Input{Vendor: "Shark Multimedia Inc."}, Unknown, NotKnown},
 		{"tv", Input{Vendor: "LG Electronics"}, TV, NotKnown},
 		{"console", Input{Hostname: "PS5-123"}, Console, NotKnown},
+		{"apple tv by model", Input{Vendor: "Apple, Inc.", Model: "AppleTV11,1", Services: []string{"_airplay._tcp", "_raop._tcp"}}, TV, NotKnown},
+		{"homepod by model", Input{Vendor: "Apple, Inc.", Model: "AudioAccessory5,1"}, Speaker, WiFi},
+		{"mac by model", Input{Vendor: "Apple, Inc.", Model: "MacBookPro18,3"}, Laptop, WiFi},
+		{"printer by service", Input{Vendor: "Some Corp", Services: []string{"_ipp._tcp", "_http._tcp"}}, Printer, NotKnown},
+		{"speaker by raop only", Input{Vendor: "Apple, Inc.", Services: []string{"_raop._tcp"}}, Speaker, WiFi},
+		{"cast tv", Input{Vendor: "Google, Inc.", Model: "Chromecast", Services: []string{"_googlecast._tcp"}}, TV, NotKnown},
+		{"nest speaker", Input{Vendor: "Google, Inc.", Model: "Google Nest Mini", Services: []string{"_googlecast._tcp"}}, Speaker, WiFi},
+		{"upnp renderer", Input{Vendor: "Shark Multimedia Inc.", Services: []string{"upnp:MediaRenderer"}}, TV, NotKnown},
+		{"homekit", Input{Services: []string{"_hap._tcp"}}, IoT, WiFi},
+		{"tv by friendly name", Input{Vendor: "Unknown Co", Name: "Living Room TV"}, TV, NotKnown},
+		{"model beats vendor", Input{Vendor: "Intel Corporate", Model: "Example LaserJet 400"}, Printer, NotKnown},
 	}
 	for _, c := range cases {
 		r := Classify(c.in)

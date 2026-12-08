@@ -86,8 +86,8 @@ Each method is a self-contained **probe**. Nodex runs whichever probes the curre
 | OS ARP / neighbour table | IP ↔ MAC of recently seen hosts                   | No               |
 | OUI lookup               | Device vendor from MAC prefix                     | No               |
 | Reverse DNS              | Hostnames                                         | No               |
-| mDNS / Bonjour           | Names, models, services (printers, Apple, Cast)   | No               |
-| SSDP / UPnP              | Manufacturer, model, serial (routers, TVs)        | No               |
+| mDNS / Bonjour ✅        | Names, models, services (printers, Apple, Cast)   | No               |
+| SSDP / UPnP ✅           | Friendly name, manufacturer, model (routers, TVs) | No               |
 | NetBIOS / LLMNR          | Windows hostnames and workgroups                  | No               |
 | TCP connect scan         | Open ports                                        | No               |
 | Banner grabbing          | HTTP server/title, SSH version, TLS certificates  | No               |
@@ -108,6 +108,8 @@ nodex/
 │   ├── netid/          # network fingerprinting
 │   ├── arp/            # reads the OS ARP table (Linux, macOS/BSD, Windows)
 │   ├── discovery/      # rate-limited subnet sweep and reverse DNS
+│   ├── mdns/           # asks devices to describe themselves over Bonjour
+│   ├── ssdp/           # UPnP search and device descriptions
 │   ├── oui/            # MAC vendor lookup (IEEE registry, cached)
 │   ├── mac/            # MAC address parsing and classification
 │   ├── classify/       # device type and connection guesses
@@ -179,12 +181,28 @@ Nodex learns networks **slowly** and never floods them.
   send a single ARP request. Hosts the OS already knows are skipped.
 - A full pass runs **when you join a network** and then every **30 minutes**. On a /24 that's
   about 250 small packets spread over ~2 minutes, then silence until the next pass.
+- **Once per pass** (active networks only) it asks devices to describe themselves: up to 3
+  Multicast DNS (Bonjour) packets and 1 SSDP (UPnP) search. Like the OS's own Bonjour service,
+  it listens for the Bonjour answers on the mDNS multicast address, but only for the few seconds
+  after its own questions. For each device with a UPnP description, it downloads that small file
+  from the device itself (no redirects, 64 KB limit, at the probe rate), at most once a day. It
+  records announced names, models, manufacturers and service types, never serial numbers.
 - **Hostnames** are looked up once per device, at most two queries at a time, and cached for
   6 hours.
 - **Scan** in the dashboard reads the ARP table now and starts a pass if none is running. It's
   rate-limited like everything else.
 
 On networks in passive mode, or with `-passive`, Nodex sends no probes at all.
+
+#### If few devices describe themselves
+
+- **Host firewall:** SSDP (UPnP) devices always answer by unicast, which stateful firewalls such as
+  `ufw` drop. To allow the replies from your own network only, for example:
+  `sudo ufw allow proto udp from 192.168.1.0/24 port 1900`. Bonjour answers use multicast and
+  are allowed by default firewall rules.
+- **The network itself:** many routers, mesh systems and shared or guest Wi-Fi networks filter
+  multicast between clients. Then only some devices hear the questions, and there's nothing
+  Nodex can do about it.
 
 Build for another OS with `GOOS`/`GOARCH`, for example
 `GOOS=windows GOARCH=amd64 go build -o nodex.exe ./cmd/nodex`.
@@ -251,7 +269,7 @@ version works without elevated privileges.
 
 **Next**
 
-- [ ] mDNS / Bonjour and SSDP / UPnP probes for names, models and services
+- [x] mDNS / Bonjour and SSDP / UPnP: devices' own names, models and services
 - [ ] NetBIOS / LLMNR names
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection

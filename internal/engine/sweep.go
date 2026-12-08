@@ -80,6 +80,13 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 	e.hub.Publish(Message{Type: "sweep_started"})
 	e.log.Info("learning network", "addresses", len(hosts), "probes_per_second", e.cfg.ProbeRate)
 
+	// Ask devices to describe themselves (a few mDNS/SSDP packets), then
+	// probe quiet addresses.
+	if asked := e.askDevices(ctx, info); asked > 0 {
+		e.setSweep(func(s *SweepStatus) { s.Probes += asked })
+		e.triggerRefresh()
+	}
+
 	sent := discovery.Trickle(ctx, hosts, e.cfg.ProbeRate,
 		func(ip net.IP) bool { return known[ip.String()] },
 		func(ip net.IP) {

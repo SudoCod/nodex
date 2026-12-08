@@ -39,8 +39,13 @@ const (
 
 // Input is what we know about a device.
 type Input struct {
-	Vendor        string
-	Hostname      string
+	Vendor   string
+	Hostname string
+	// Name, Model and Services are what the device announced about itself
+	// (mDNS, UPnP). They are the strongest signals.
+	Name          string
+	Model         string
+	Services      []string
 	RandomizedMAC bool
 	IsGateway     bool
 	IsSelf        bool
@@ -87,6 +92,54 @@ var hostnameRules = rules(
 	`esp[-_]?[0-9a-f]{4,}|esp32|esp8266|tasmota|shelly|tuya|smartplug|plug|bulb|lamp|light|hue|wled|thermostat|sensor|vacuum|roomba|roborock`, IoT,
 )
 
+// Models announced by the device itself, e.g. "MacBookPro18,3", "AppleTV11,1".
+var modelRules = rules(
+	`^macbook`, Laptop,
+	`^(imac|macmini|mac\d|macstudio|macpro)`, Desktop,
+	`^iphone`, Phone,
+	`^ipad`, Tablet,
+	`^appletv`, TV,
+	`^audioaccessory`, Speaker,
+	`homepod|google home|nest (mini|audio|hub)|sonos|echo|speaker|soundbar`, Speaker,
+	`chromecast|google tv|shield|roku|bravia|fire ?tv|\btv\b`, TV,
+	`laserjet|officejet|deskjet|printer|\bmfc|\bhl-|\bdcp-|ecotank|pixma|workforce|imageclass`, Printer,
+	`diskstation|\bds\d{3}|\bts-\d|\bnas\b`, NAS,
+	`playstation|xbox|nintendo`, Console,
+)
+
+// Services a device announces. Checked in order; the first match wins.
+var serviceRules = []struct {
+	services []string
+	typ      string
+}{
+	{[]string{"_ipp._tcp", "_ipps._tcp", "_printer._tcp", "_pdl-datastream._tcp", "upnp:Printer"}, Printer},
+	{[]string{"upnp:InternetGatewayDevice", "upnp:WLANAccessPointDevice"}, AccessPoint},
+	{[]string{"_spotify-connect._tcp", "_sonos._tcp"}, Speaker},
+	{[]string{"_googlecast._tcp", "_androidtvremote2._tcp", "_roku-rcp._tcp", "_amzn-wplay._tcp", "upnp:MediaRenderer"}, TV},
+	{[]string{"_adisk._tcp"}, NAS},
+	{[]string{"_hap._tcp", "_matter._tcp", "_matterc._udp", "_hue._tcp"}, IoT},
+	{[]string{"_rtsp._tcp"}, Camera},
+}
+
+func fromServices(services []string) string {
+	has := make(map[string]bool, len(services))
+	for _, s := range services {
+		has[s] = true
+	}
+	// AirPlay audio without AirPlay video is a speaker (HomePod, AirPort).
+	if has["_raop._tcp"] && !has["_airplay._tcp"] {
+		return Speaker
+	}
+	for _, r := range serviceRules {
+		for _, s := range r.services {
+			if has[s] {
+				return r.typ
+			}
+		}
+	}
+	return ""
+}
+
 var vendorRules = rules(
 	// Network equipment
 	`arcadyan|vantiva|technicolor|sagemcom|zte|netgear|ubiquiti|mikrotik|cisco|juniper|aruba|ruckus|eero|linksys|tp-?link|d-?link|tenda|zyxel|draytek|fortinet|askey|sercomm|calix|nokia shanghai|huawei technologies`, AccessPoint,
@@ -124,7 +177,16 @@ func Classify(in Input) Result {
 	case in.IsGateway:
 		r.Type = Router
 	default:
-		r.Type = match(hostnameRules, in.Hostname)
+		r.Type = match(modelRules, in.Model)
+		if r.Type == "" {
+			r.Type = fromServices(in.Services)
+		}
+		if r.Type == "" {
+			r.Type = match(hostnameRules, in.Hostname)
+		}
+		if r.Type == "" {
+			r.Type = match(hostnameRules, in.Name)
+		}
 		if r.Type == "" {
 			r.Type = match(vendorRules, in.Vendor)
 		}

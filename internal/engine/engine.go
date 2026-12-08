@@ -111,6 +111,12 @@ type Engine struct {
 	info   *netinfo.Info
 
 	names map[string]hostname // reverse-DNS cache by IP; refresh goroutine only
+
+	ask        announcers
+	announceMu sync.Mutex
+	announced  map[string]*announcement // by IP, written by the sweep
+	described  map[string]time.Time     // UPnP description URL -> last fetch; sweep goroutine only
+	upnp       map[string]*announcement // last UPnP description by IP; sweep goroutine only
 }
 
 // New creates an engine.
@@ -135,6 +141,10 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 		sweepKick: make(chan struct{}, 1),
 		status:    Status{Passive: cfg.Passive, Sweep: SweepStatus{Rate: cfg.ProbeRate}},
 		names:     map[string]hostname{},
+		ask:       defaultAnnouncers,
+		announced: map[string]*announcement{},
+		described: map[string]time.Time{},
+		upnp:      map[string]*announcement{},
 	}
 }
 
@@ -379,6 +389,12 @@ func (e *Engine) scan(ctx context.Context) (store.Network, *netinfo.Info, error)
 	for _, o := range observations {
 		if o.Hostname == "" {
 			o.Hostname = names[o.IP]
+		}
+		if a := e.announcementFor(o.IP); a != nil {
+			if o.Hostname == "" {
+				o.Hostname = a.Hostname
+			}
+			o.Name, o.Model, o.Manufacturer, o.Services = a.Name, a.Model, a.Manufacturer, a.Services
 		}
 		o.Vendor = e.vendors.Lookup(o.MAC)
 		o.RandomizedMAC = mac.IsLocallyAdministered(o.MAC)

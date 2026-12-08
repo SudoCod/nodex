@@ -1,5 +1,5 @@
 // The details panel shown when something in the world is clicked.
-import { api, displayName, isOnline, isSet, type Device, type Graph, type Network } from "./api";
+import { api, displayName, isOnline, isSet, serviceLabel, type Device, type Graph, type Network } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
 import { hex, typeColor, typeName, typeOrder } from "./theme";
@@ -59,7 +59,7 @@ export function devicePanel(d: Device, n: Network, actions: PanelActions): HTMLE
   return h("div", {},
     kind(d.type_label || typeName[d.type], color),
     h("h2", {}, displayName(d)),
-    h("div", { class: "sub" }, [d.vendor, d.hostname && d.hostname !== displayName(d) ? d.hostname : ""].filter(Boolean).join(" · ") || "No vendor or hostname yet"),
+    h("div", { class: "sub" }, [d.model || d.vendor, d.hostname && d.hostname !== displayName(d) ? d.hostname : ""].filter(Boolean).join(" · ") || "No vendor or hostname yet"),
     h("div", { class: "pills" },
       h("span", { class: `pill ${online ? "online" : "offline"}` }, h("span", { class: "dot" }), online ? "Online" : `Offline · seen ${ago(d.last_seen)}`),
       h("span", { class: `pill ${conn}` }, `${connectionText[conn]}${d.connection_known || conn === "unknown" ? "" : " (likely)"}`),
@@ -70,6 +70,9 @@ export function devicePanel(d: Device, n: Network, actions: PanelActions): HTMLE
       ["MAC address", mono(d.mac)],
       ["Vendor", d.vendor || (d.randomized_mac ? "Hidden (randomized address)" : "Unknown")],
       ["Hostname", d.hostname || "—"],
+      ["Announced name", d.name || null],
+      ["Model", d.model || null],
+      ["Manufacturer", d.manufacturer || null],
       ["Device type", `${typeName[d.type]} (best guess)`],
       ["Connection", `${connectionText[conn]}${d.connection_known ? "" : conn === "unknown" ? "" : " — guessed from type"}`],
       ["Network", n.name],
@@ -77,6 +80,11 @@ export function devicePanel(d: Device, n: Network, actions: PanelActions): HTMLE
       ["Last seen", `${when(d.last_seen)} (${ago(d.last_seen)})`],
       ["Times seen", String(d.seen_count)],
     ]),
+    d.services.length ? h("h3", {}, "Services it announces") : null,
+    d.services.length ? h("div", { class: "pills" }, ...d.services.map((s) => h("span", { class: "pill", title: s }, serviceLabel(s)))) : null,
+    d.name || d.model || d.services.length
+      ? h("p", { class: "note" }, "Name, model and services are what the device announced about itself on the network (mDNS / UPnP).")
+      : null,
     d.randomized_mac ? h("p", { class: "note" },
       "This device uses a private (randomized) MAC address, a privacy feature of modern phones and laptops. It hides the manufacturer and can change between networks.") : null,
     h("div", { class: "actions" },
