@@ -38,9 +38,10 @@ func TestRecordRemoteHosts(t *testing.T) {
 		}, nil
 	}
 
-	// Passive network: recorded without any lookups (ReverseDNS would hit
+	// Beyond the gateway passive: recorded without any lookups (ReverseDNS would hit
 	// the real resolver, so a lookup here would show up as a name).
 	n.Mode = policy.ModePassive
+	n.UpstreamMode = policy.UpstreamPassive
 	now := time.Now()
 	e.recordRemoteHosts(ctx, n, info, now)
 	hosts, _ := st.ListRemoteHosts(ctx, n.ID, 10)
@@ -58,10 +59,10 @@ func TestRecordRemoteHosts(t *testing.T) {
 		t.Errorf("inbound host: %+v", h)
 	}
 
-	// Active network: names come from the (here pre-filled) cache.
+	// Beyond the gateway active: names come from the (here pre-filled) cache.
 	e.names["198.51.100.20"] = hostname{name: "www.example.com", at: now}
 	e.names["192.0.2.9"] = hostname{name: "", at: now}
-	n.Mode = policy.ModeActive
+	n.UpstreamMode = policy.UpstreamActive
 	e.recordRemoteHosts(ctx, n, info, now.Add(time.Minute))
 	hosts, _ = st.ListRemoteHosts(ctx, n.ID, 10)
 	for _, h := range hosts {

@@ -203,7 +203,7 @@ func TestPublicIP(t *testing.T) {
 	if got.PublicIP != "100.72.1.9" || got.NAT != "carrier_nat" || !got.PublicIPAt.Equal(time.UnixMilli(3000)) {
 		t.Errorf("got %+v", got)
 	}
-	if err := s.ClearPublicIP(ctx, n.ID); err != nil {
+	if err := s.ClearUpstream(ctx, n.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.GetNetwork(ctx, n.ID); got.PublicIP != "" || got.NAT != "" || !got.PublicIPAt.IsZero() {
@@ -260,5 +260,86 @@ func TestRemoteHosts(t *testing.T) {
 	must(s.DeleteNetwork(ctx, m.ID))
 	if hosts, _ := s.ListRemoteHosts(ctx, m.ID, 10); len(hosts) != 0 {
 		t.Errorf("DeleteNetwork kept remote hosts: %+v", hosts)
+	}
+}
+
+func TestPath(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	n, _, _ := s.UpsertNetwork(ctx, NetworkObservation{Fingerprint: "a", Subnet: "192.168.1.0/24", GatewayIP: "192.168.1.1"}, time.UnixMilli(1000))
+	if p, err := s.GetPath(ctx, n.ID); err != nil || p.Target != "" || len(p.Hops) != 0 {
+		t.Fatalf("fresh: %+v %v", p, err)
+	}
+	p := Path{Target: "203.0.113.53", Reached: true, At: time.UnixMilli(2000), Hops: []PathHop{
+		{Hop: 1, IP: "192.168.1.1", RTTms: 1.5}, {Hop: 2}, {Hop: 3, IP: "203.0.113.53", RTTms: 12},
+	}}
+	if err := s.SavePath(ctx, n.ID, p); err != nil {
+		t.Fatal(err)
+	}
+	p.Hops = p.Hops[:1] // a later, shorter trace replaces the old one
+	p.Reached = false
+	if err := s.SavePath(ctx, n.ID, p); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetPath(ctx, n.ID)
+	if got.Target != "203.0.113.53" || got.Reached || len(got.Hops) != 1 || got.Hops[0].RTTms != 1.5 || !got.At.Equal(time.UnixMilli(2000)) {
+		t.Errorf("got %+v", got)
+	}
+	if err := s.ClearUpstream(ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetPath(ctx, n.ID); got.Target != "" || len(got.Hops) != 0 {
+		t.Errorf("not cleared: %+v", got)
+	}
+	if err := s.SavePath(ctx, 999, p); err != ErrNotFound {
+		t.Errorf("unknown network: %v", err)
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	n, _, _ := s.UpsertNetwork(ctx, NetworkObservation{Fingerprint: "a", Subnet: "192.168.1.0/24", GatewayIP: "192.168.1.1"}, time.UnixMilli(1000))
+	r := Route{Dest: "203.0.113.20", Reached: true, At: time.UnixMilli(2000), Hops: []PathHop{
+		{Hop: 1, IP: "192.168.1.1"}, {Hop: 2}, {Hop: 3, IP: "198.51.100.1", RTTms: 5}, {Hop: 4, IP: "203.0.113.20", RTTms: 9},
+	}}
+	if err := s.SaveRoute(ctx, n.ID, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveRoute(ctx, n.ID, Route{Dest: "203.0.113.21", At: time.UnixMilli(3000)}); err != nil {
+		t.Fatal(err)
+	}
+	r.Hops = r.Hops[2:] // re-tracing replaces the old route
+	if err := s.SaveRoute(ctx, n.ID, r); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := s.ListRoutes(ctx, n.ID)
+	if err != nil || len(routes) != 2 || len(routes[0].Hops) != 2 || routes[0].Hops[0].IP != "198.51.100.1" || len(routes[1].Hops) != 0 {
+		t.Fatalf("routes %+v %v", routes, err)
+	}
+	times, _ := s.RouteTimes(ctx, n.ID)
+	if !times["203.0.113.21"].Equal(time.UnixMilli(3000)) {
+		t.Errorf("times %v", times)
+	}
+	if err := s.SetRouterName(ctx, n.ID, "198.51.100.1", "ae1.cr1.lhr2.example.net", time.UnixMilli(4000)); err != nil {
+		t.Fatal(err)
+	}
+	names, at, _ := s.RouterNames(ctx, n.ID)
+	if names["198.51.100.1"] != "ae1.cr1.lhr2.example.net" || !at["198.51.100.1"].Equal(time.UnixMilli(4000)) {
+		t.Errorf("names %v", names)
+	}
+	if err := s.ClearUpstream(ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if routes, _ := s.ListRoutes(ctx, n.ID); len(routes) != 0 {
+		t.Errorf("not cleared: %+v", routes)
+	}
+	if names, _, _ := s.RouterNames(ctx, n.ID); len(names) != 0 {
+		t.Errorf("names not cleared: %v", names)
+	}
+	_ = s.SaveRoute(ctx, n.ID, r)
+	_ = s.DeleteNetwork(ctx, n.ID)
+	if routes, _ := s.ListRoutes(ctx, n.ID); len(routes) != 0 {
+		t.Errorf("not deleted with the network")
 	}
 }

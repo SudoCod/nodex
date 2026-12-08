@@ -61,12 +61,14 @@ export function layoutDevices(devices: Device[]): DeviceLayout {
 export function layoutNetworks(
   networks: { id: number; radius: number }[],
   currentId: number,
+  minRing = 30,
+  startAngle = Math.PI / 2,
 ): { positions: Map<number, { x: number; z: number }>; ringRadius: number } {
   const ordered = [...networks].sort((a, b) => (a.id === currentId ? -1 : b.id === currentId ? 1 : a.id - b.id));
   const circumference = ordered.reduce((sum, n) => sum + n.radius * 2 + 10, 0);
-  const ringRadius = Math.max(30, circumference / (2 * Math.PI), (ordered[0]?.radius ?? 0) + 20);
+  const ringRadius = Math.max(minRing, circumference / (2 * Math.PI), (ordered[0]?.radius ?? 0) + 20);
   const positions = new Map<number, { x: number; z: number }>();
-  let angle = Math.PI / 2;
+  let angle = startAngle;
   ordered.forEach((n, i) => {
     if (i > 0) {
       const prev = ordered[i - 1];

@@ -137,7 +137,10 @@ go build -o nodex ./cmd/nodex
 
 Then open **http://127.0.0.1:7878**. Nodex starts learning the network straight away and keeps
 learning slowly in the background (see [Network impact](#network-impact)). On the first run it
-downloads the IEEE vendor database (about 4 MB) into the data directory.
+downloads the IEEE vendor database (about 4 MB) and the public-domain [iptoasn.com](https://iptoasn.com)
+address-owner database (about 11 MB) into the data directory, and refreshes them about once a
+month. Owner lookups (which provider or company an internet address belongs to) happen locally;
+no address is ever sent anywhere to look it up.
 
 | Flag           | Default                  | Description                                              |
 |----------------|--------------------------|----------------------------------------------------------|
@@ -147,6 +150,8 @@ downloads the IEEE vendor database (about 4 MB) into the data directory.
 | `-interval`    | `1m`                     | How often to read the local ARP table (sends no packets) |
 | `-probe-rate`  | `2`                      | Maximum probes per second while learning (hard cap: 10)  |
 | `-sweep-every` | `30m`                    | Time between background sweep passes                     |
+| `-trace-target` | `1.1.1.1`               | Public IPv4 address to trace the route toward; `off` never traces |
+| `-routes-per-pass` | `3`                  | Routes to hosts this computer talks to learned per pass (max 10); `0` learns none |
 | `-v`           | `false`                  | Verbose logging                                          |
 
 ### Consent and discovery modes
@@ -167,7 +172,18 @@ Nodex never decides on its own to scan a network.
    | **Passive only** | Reads this computer's network tables. **Sends nothing.** Finds fewer devices. | Networks you don't control: work, school, hotels, public Wi-Fi |
    | **Don't monitor** | Records nothing about the network's devices, and deletes any it had. | Anywhere you'd rather Nodex keep nothing |
 
-   The mode button in the top bar shows the current network's mode and changes it. Every
+   **Beyond the gateway** is a separate choice for each network, next to the local mode:
+
+   | Mode | What Nodex does past your router |
+   |------|----------------------------------|
+   | **Passive** (default) | Sends nothing past the router. Still shows what this computer already knows: the DNS servers it uses and, if you record them, the hosts it talks to and who owns them. |
+   | **Learn the routes** | Traces the route out of the network and, if you record the hosts this computer talks to, slowly learns the route to each of them (see below). Requires you to acknowledge that these probes reach routers run by your provider and other organisations. |
+
+   So a network can be passive locally but learn routes beyond the gateway, or the other way
+   round. Not monitoring a network (or leaving it undecided) sends nothing on either side.
+
+   The two pills in the top bar show the current network's local mode and its mode beyond the
+   gateway, and change them. Every
    decision is recorded with a timestamp in the network's activity log. **Forget network**
    deletes everything about a network.
 3. **`-passive`** starts the agent in passive mode for every network; active mode can't be
@@ -196,6 +212,18 @@ Nodex learns networks **slowly** and never floods them.
   description, it asks the router for its public address with one small UPnP request
   (`GetExternalIPAddress`) sent to the router itself. This shows whether the network is behind
   carrier-grade or double NAT, and a change of public address is recorded in the history.
+- **Every 6 hours** (only with beyond the gateway set to "learn the routes") it traces the route out, like
+  `traceroute`: one small probe per hop toward `-trace-target` (1.1.1.1 by default), at the
+  probe rate, at most 16 hops, stopping at the target or after 5 hops that don't answer. These
+  probes leave your network: the routers of your provider and beyond answer them. No root or
+  admin rights are needed (Linux uses the same method as `tracepath`, Windows the same API as
+  `tracert`, macOS runs `traceroute` one hop at a time). `-trace-target off` turns this off.
+- **Route learning** (beyond the gateway set to "learn the routes", with "record the hosts this computer talks to" on): in the
+  background it also traces the route to the hosts this computer **already talks to**, the same
+  way, to learn how packets reach them and which routers are in between. One trace at a time,
+  at most 3 destinations per pass (`-routes-per-pass`, 0 turns it off), each at most once a
+  week; then it looks up the routers' names (router names often say where they are), at most 32
+  per pass. It never picks hosts on its own.
 - **After each pass** (active networks only) it asks each device it knows for its NetBIOS name,
   the computer name Windows PCs, Samba servers and many NAS boxes answer to: one small UDP packet
   to port 137 of the device (like `nbtstat -A`), one device at a time at the probe rate, and at
@@ -253,12 +281,15 @@ Set `NODEX_URL` to point the dev server at an agent elsewhere.
 | `GET /api/networks/{id}`             | One network                         |
 | `PATCH /api/networks/{id}`           | Rename: `{"name": "..."}`           |
 | `PUT /api/networks/{id}/mode`        | Set mode: `{"mode": "active"\|"passive"\|"ignored", "authorized": true}` |
+| `PUT /api/networks/{id}/upstream-mode` | Beyond the gateway: `{"mode": "active"\|"passive", "acknowledged": true}` |
 | `DELETE /api/networks/{id}`          | Forget a network and all its data   |
 | `GET /api/consent`                   | Agreement version and whether it's accepted |
 | `POST /api/consent`                  | Accept: `{"version", "terms", "authorized_use", "privacy"}` |
 | `DELETE /api/consent`                | Withdraw the agreement (stops discovery) |
 | `GET /api/networks/{id}/devices`     | Devices on a network                |
 | `GET /api/networks/{id}/events`      | Change history (`?limit=`)          |
+| `GET /api/networks/{id}/path`         | Last traced route to the internet   |
+| `GET /api/remote-networks`            | Everything beyond the gateway, grouped by owning organisation, with what's identified about each host |
 | `GET /api/networks/{id}/remote-hosts` | Internet hosts this computer talked to on that network (`?limit=`) |
 | `PUT /api/settings/record-connections` | Record remote hosts: `{"enabled": true\|false}`; `false` deletes them |
 | `POST /api/scan`                     | Start a scan now                    |
@@ -293,11 +324,15 @@ version works without elevated privileges.
 
 - [x] mDNS / Bonjour and SSDP / UPnP: devices' own names, models and services
 - [x] NetBIOS names (Windows PCs, Samba servers, NAS boxes)
-- [x] Internet side, part 1: DNS servers, VPN / Tailscale / virtual interfaces, the router's
+- [x] Upstream map (beyond the gateway): DNS servers, VPN / Tailscale / virtual interfaces, the router's
   public address and NAT type
-- [x] Internet side, part 2: remote hosts this computer talks to (from the OS connection table, opt-in)
-- [ ] Internet side, part 3: the path to the internet (traceroute to the provider)
-- [ ] Internet side, part 4: who owns each public address (offline ASN database)
+- [x] Upstream map: remote hosts this computer talks to (from the OS connection table, opt-in)
+- [x] Upstream map: the route beyond the gateway (traceroute through the provider)
+- [x] Upstream map: who owns each public address (offline ASN database)
+- [x] Route learning: how packets reach each host this computer talks to, and the routers in between
+- [x] Upstream map in the 3D world: every organisation as its own platform (like a local network),
+  with its servers, the routers on your route, and what's identified about each (service,
+  region/city from host-name codes, what it's used for)
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
 - [ ] Access token for exposing the dashboard to other machines

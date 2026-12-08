@@ -84,7 +84,7 @@ func (e *Engine) recordRemoteHosts(ctx context.Context, network store.Network, i
 	sort.Strings(ips)
 
 	names := map[string]string{}
-	if network.Mode == policy.ModeActive && !e.cfg.Passive {
+	if network.UpstreamMode == policy.UpstreamActive && !e.cfg.Passive {
 		var lookup []net.IP
 		fresh := 0
 		for _, ip := range ips {

@@ -29,6 +29,7 @@ const opLabel: Record<string, string> = {
   ssdp: "ssdp",
   upnp: "upnp",
   netbios: "nbns",
+  route: "route",
 };
 
 function visible(l: ActivityLine): boolean {

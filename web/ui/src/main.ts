@@ -1,11 +1,32 @@
 import "./style.css";
-import { api, displayName, type Consent, type Graph, type LiveMessage, type Network } from "./api";
+import { api, displayName, type Consent, type Graph, type LiveMessage, type Network, type RemoteLink } from "./api";
+
+/** Organisations beyond the gateway, as networks for the 3D world. */
+let remoteNets: Network[] = [];
+let remoteLinks: RemoteLink[] = [];
+let remoteLoadedAt = 0;
+async function loadRemote(force = false): Promise<void> {
+  if (!graph?.status.agreement_accepted) {
+    remoteNets = [];
+    remoteLinks = [];
+  } else if (force || Date.now() - remoteLoadedAt > 20_000) {
+    remoteLoadedAt = Date.now();
+    const m = await api.remoteNetworks();
+    remoteNets = m.networks.map(remoteToNetwork);
+    remoteLinks = m.links;
+  } else {
+    return;
+  }
+  world.setRemote(remoteNets, remoteLinks);
+  renderPanel(false);
+}
 import { initConsole, onActivity, setConsoleStatus } from "./console";
-import { modalOpen, modeLabel, showAgreement, showLegal, showNetworkMode } from "./consent";
+import { modalOpen, modeLabel, showAgreement, showLegal, showNetworkMode, showUpstreamMode } from "./consent";
 import { $, h } from "./dom";
-import { devicePanel, internetPanel, networkPanel, type PanelActions } from "./panel";
+import { devicePanel, internetPanel, networkPanel, remoteHostPanel, remoteNetworkPanel, type PanelActions } from "./panel";
 import { World, type Selection } from "./scene/world";
 import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
+import { remoteToNetwork } from "./remote";
 
 let graph: Graph | null = null;
 let selection: Selection | null = null;
@@ -36,6 +57,7 @@ async function refresh(): Promise<void> {
     return;
   }
   world.update(graph);
+  void loadRemote().catch(console.error);
   renderStatus();
   setConsoleStatus(graph.status);
   renderNetworks();
@@ -110,9 +132,11 @@ function renderStatus(): void {
   const c = s?.connection;
   const net = c ? c.ssid || c.interface : s?.last_error ? "Offline" : "Looking for a network…";
   if (!consent?.accepted) {
+    renderUpstreamPill(undefined);
     return setStatus("pending", net, "Agreement needed", "Nodex is idle until you accept the terms. Click to read them.");
   }
   const n = currentNetwork();
+  if (!s || !n) renderUpstreamPill(undefined);
   if (!s || !n) return setStatus(c ? "idle" : "offline", net, "", c ? `${c.ip} on ${c.interface}` : "");
 
   const sw = s.sweep;
@@ -126,7 +150,29 @@ function renderStatus(): void {
     ignored: `${where} Nodex records nothing about this network. Click to change.`,
   }[n.mode];
   setStatus(learning ? "learning" : n.mode || "pending", n.name, mode, title);
+  renderUpstreamPill(n);
 }
+
+/** Second pill: what Nodex may do beyond this network's gateway. */
+function renderUpstreamPill(n: Network | undefined): void {
+  const el = $("#upstream") as HTMLButtonElement;
+  if (!n || !consent?.accepted || n.mode === "" || n.mode === "ignored") {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const active = n.upstream_mode === "active";
+  el.className = `status-pill ${active ? "active" : "passive"}`;
+  el.querySelector(".mode")!.textContent = active ? "Learning routes" : "Passive";
+  el.title = active
+    ? "Beyond the gateway: Nodex slowly traces routes past your router, one probe per step. Click to change."
+    : "Beyond the gateway: Nodex sends nothing past your router. Click to change.";
+}
+
+$("#upstream").addEventListener("click", () => {
+  const n = currentNetwork();
+  if (n && consent) showUpstreamMode(n, { forcedPassive: consent.forced_passive, onDone: () => scheduleRefresh(0) });
+});
 
 // ------------------------------------------------------------ networks
 
@@ -153,6 +199,9 @@ function renderLegend(): void {
   const present = new Set(graph?.networks.flatMap((n) => n.devices.map((d) => d.type)) ?? []);
   const types = (["router", ...typeOrder] as const).filter((t) => present.has(t));
   el.replaceChildren(
+    h("h4", {}, "Networks"),
+    h("div", { class: "item" }, h("span", { class: "area", style: `color:${hex(colors.local)}` }), "Local network"),
+    h("div", { class: "item" }, h("span", { class: "area", style: `color:${hex(colors.global)}` }), "Beyond the gateway"),
     h("h4", {}, types.length ? "Devices" : "Connections"),
     ...types.map((t) => h("div", { class: "item" },
       h("span", { class: "sw", style: `background:${hex(typeColor[t])};color:${hex(typeColor[t])}` }), typeName[t])),
@@ -177,6 +226,7 @@ const actions: PanelActions = {
   select: (s) => select(s),
   renamed: () => void refresh(),
   changeMode,
+  changeUpstreamMode: (n) => consent && showUpstreamMode(n, { forcedPassive: consent.forced_passive, onDone: () => scheduleRefresh(0) }),
   forgotten: () => {
     select(null);
     void refresh();
@@ -201,6 +251,9 @@ function renderPanel(force = true): void {
   const sel = selection;
   if (sel.kind === "internet") {
     body = internetPanel(graph, actions);
+  } else if (sel.networkId < 0) {
+    const n = remoteNets.find((x) => x.id === sel.networkId);
+    if (n) body = sel.kind === "network" ? remoteNetworkPanel(n, graph) : remoteHostPanel(n, sel.deviceId, graph, remoteNets);
   } else {
     const n = graph.networks.find((x) => x.id === sel.networkId);
     if (n && sel.kind === "network") {
@@ -255,6 +308,22 @@ function matches(): { label: string; meta: string; color: number; sel: Selection
           color: typeColor[d.type],
           sel: { kind: "device", networkId: n.id, deviceId: d.id },
         });
+      }
+    }
+  }
+  // Beyond the gateway: organisations and their hosts.
+  for (const n of remoteNets) {
+    const g = n.remote!;
+    if (`${n.name} ${g.owner?.name ?? ""} as${g.owner?.asn ?? ""}`.toLowerCase().includes(q)) {
+      out.push({ label: n.name, meta: `Beyond the gateway · ${n.meta ?? ""}`, color: colors.remote, sel: { kind: "network", networkId: n.id } });
+    }
+    for (const d of n.devices) {
+      if (d.is_gateway) continue;
+      const x = g.hosts.find((y) => y.ip === d.ip);
+      const hay = [d.name, d.ip, d.hostname, x?.product, x?.place?.city, x?.place?.code, ...(x?.uses ?? []), ...(x?.roles ?? [])]
+        .join(" ").toLowerCase();
+      if (hay.includes(q)) {
+        out.push({ label: d.name, meta: `${d.ip} · ${n.name}`, color: d.type === "router" ? colors.hop : colors.remote, sel: { kind: "device", networkId: n.id, deviceId: d.id } });
       }
     }
   }

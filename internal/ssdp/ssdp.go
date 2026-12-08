@@ -264,7 +264,7 @@ func parseDescription(r io.Reader, base *url.URL) (*Description, error) {
 // maxSOAPReply limits how much of a SOAP reply is read.
 const maxSOAPReply = 16 << 10
 
-// ExternalIP asks a gateway for the address it uses on the internet side,
+// ExternalIP asks a gateway for its public address (beyond the gateway),
 // with one UPnP GetExternalIPAddress request to the gateway itself.
 func ExternalIP(ctx context.Context, wan WANService, ip net.IP) (net.IP, error) {
 	u, err := onDevice(wan.ControlURL, ip)

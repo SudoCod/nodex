@@ -231,6 +231,21 @@ function nas(k: Kit): DeviceModel {
   return k.done(1.1, new THREE.Vector3(0, 1.1, 0));
 }
 
+/** A rack server: a short stack of 1U units with status lights. */
+function server(k: Kit): DeviceModel {
+  for (let u = 0; u < 3; u++) {
+    const y = 0.2 + u * 0.34;
+    k.add(rbox(1.15, 0.3, 0.95, 0.04), k.dark(0x121722), 0, y, 0);
+    k.add(box(0.85, 0.05, 0.02), k.shell(0x8b94a6), -0.08, y, 0.48);
+    k.add(sphere(0.024), k.glow(3.5, u === 0 ? 0x3ddc84 : k.accent), 0.45, y, 0.485);
+  }
+  // A thin activity light along the front edge of the top unit.
+  const led = k.add(box(0.6, 0.025, 0.02), k.glow(2.5), -0.1, 0.92, 0.485);
+  return k.done(1.05, new THREE.Vector3(0, 1.05, 0), (t) => {
+    (led.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.8 + Math.sin(t * 5) * 0.9;
+  });
+}
+
 function iot(k: Kit): DeviceModel {
   k.add(cyl(0.38, 0.42, 0.2, 6), k.shell(0xeef1f5), 0, 0.1, 0);
   const ring = k.add(torus(0.3, 0.02), k.glow(3), 0, 0.205, 0);
@@ -278,6 +293,7 @@ export function buildModel(type: DeviceType): DeviceModel {
     case "console": return consoleBox(k);
     case "nas": return nas(k);
     case "iot": return iot(k);
+    case "server": return server(k);
     default: return unknown(k);
   }
 }

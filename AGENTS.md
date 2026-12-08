@@ -30,6 +30,9 @@ internal/
   arp/                reads the OS ARP table (Linux /proc, macOS/BSD `arp -an`, Windows `arp -a`)
   discovery/          Hosts(), Nudge(), Trickle() (rate-limited sweep), ReverseDNS()
   mdns/               Browse(): ≤3 mDNS packets, answers read on the shared mDNS port for seconds
+  identify/           what a remote host is, from its host name and ports (product, use, region)
+  asn/                who owns a public IP (iptoasn.com database, downloaded monthly, local lookups)
+  trace/              Trace(): one paced probe per hop toward a public target (no root; per-OS probe)
   ssdp/               Search() (one M-SEARCH), Describe() (safe fetch of a device's UPnP XML),
                       ExternalIP() (one SOAP request asking the router for its public address)
   netbios/            Query(): one unicast Node Status packet to a host's UDP 137, reads its name
@@ -82,6 +85,23 @@ Nodex only acts with the user's permission. Every change must preserve this.
 - Packets **MUST** only be sent on networks in `active` mode, and only when the agent was not
   started with `-passive`. Call `e.sweepAllowed()` immediately before sending, as
   `engine/sweep.go` does, so a mode switch stops traffic at once.
+- Each network has **two modes**: the local mode (`mode`: pending/active/passive/ignored) gates
+  everything sent inside the network; the mode beyond the gateway (`upstream_mode`: passive by
+  default, active only with the user's acknowledgement, checked in the API) gates everything sent
+  past the router. Check `e.upstreamAllowed()` immediately before sending beyond the gateway, as
+  `e.sweepAllowed()` for local traffic. An unmonitored network (pending/ignored) sends nothing on
+  either side, and `-passive` stops both.
+- Traffic that leaves the local network is limited to **route tracing** (`internal/trace`), only
+  while the mode beyond the gateway is active, one probe per hop through `discovery.Trickle`, at most 16 hops, stopping
+  at the destination or after 5 silent hops, and `-trace-target off` disables all of it:
+  - the network's way out: toward one public target (`-trace-target`), at most every 6 hours;
+  - **route learning** (`engine/routes.go`): toward hosts this computer **already talks to**
+    (recorded remote hosts, so only with that opt-in on), one trace at a time, at most
+    `-routes-per-pass` (default 3, hard cap 10) per sweep pass, each destination at most once a
+    week. Routers on the way are named with reverse DNS (at most 32 per pass, once a week).
+
+  It must never choose destinations itself, probe a range of internet hosts, or touch ports or
+  services. Anything else that sends packets beyond the local network needs a design discussion.
 - Active mode **MUST** require the user's explicit confirmation that they own the network or have
   the owner's permission (`authorized: true`), checked in the API, not only in the UI.
 - Never add a way to skip, pre-accept, or auto-accept the agreement or the per-network decision
@@ -121,8 +141,10 @@ Nodex learns slowly. It must never flood a network.
 ### 3. Privacy (MUST)
 
 - Data stays on the user's computer. **Never** add telemetry, analytics, crash reporting, remote
-  logging, accounts, or uploads. The only allowed outbound request besides discovery is the IEEE
-  vendor list download in `internal/oui`.
+  logging, accounts, or uploads. The only allowed outbound requests besides discovery are two
+  public database downloads, each about once a month: the IEEE vendor list (`internal/oui`) and
+  the iptoasn.com address-owner database (`internal/asn`). Lookups in them are always local;
+  never send an address to an online service to look it up.
 - Never commit real network data: databases, logs, screenshots or command output showing real
   MAC addresses, hostnames, SSIDs or IP addresses. In code, tests and docs use documentation
   values: MACs like `a0:b1:c2:d3:e4:f5`, IPs from `192.0.2.0/24`, `198.51.100.0/24`,

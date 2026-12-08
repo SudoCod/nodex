@@ -177,7 +177,7 @@ export interface Platform {
 }
 
 /** The glowing disc each network's devices stand on. */
-export function platform(radius: number): Platform {
+export function platform(radius: number, color: number = colors.local): Platform {
   const group = new THREE.Group();
   const height = 0.4;
   const topY = height;
@@ -196,7 +196,7 @@ export function platform(radius: number): Platform {
     uniforms: {
       uTime: { value: 0 },
       uRadius: { value: radius },
-      uColor: { value: new THREE.Color(colors.uplink) },
+      uColor: { value: new THREE.Color(color) },
       uStrength: { value: 0.5 },
     },
     vertexShader: /* glsl */ `
@@ -234,7 +234,7 @@ export function platform(radius: number): Platform {
   group.add(top);
 
   const rimGeo = new THREE.TorusGeometry(radius, 0.06, 8, 160);
-  const rimMat = new THREE.MeshBasicMaterial({ color: colors.uplink, toneMapped: false, transparent: true, opacity: 0.6 });
+  const rimMat = new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: true, opacity: 0.6 });
   const rim = new THREE.Mesh(rimGeo, rimMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = topY;
@@ -245,7 +245,7 @@ export function platform(radius: number): Platform {
   const apply = () => {
     topMat.uniforms.uStrength.value = current ? 1 : 0.5;
     rimMat.opacity = highlight ? 1 : current ? 0.75 : 0.3;
-    rimMat.color.set(colors.uplink).multiplyScalar(highlight ? 2.2 : current ? 1.2 : 0.8);
+    rimMat.color.set(color).multiplyScalar(highlight ? 2.2 : current ? 1.2 : 0.8);
   };
   apply();
 

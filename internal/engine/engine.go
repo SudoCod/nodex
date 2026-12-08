@@ -47,6 +47,14 @@ type Config struct {
 	SweepEvery time.Duration
 	// HostnameTTL is how long a reverse-DNS result is reused.
 	HostnameTTL time.Duration
+	// TraceTarget is where the route to the internet is traced toward;
+	// nil never traces.
+	TraceTarget net.IP
+	// TraceEvery is how often a network's route is traced again.
+	TraceEvery time.Duration
+	// RoutesPerPass is how many routes to hosts this computer talks to are
+	// learned per sweep pass; 0 learns none.
+	RoutesPerPass int
 }
 
 // Defaults.
@@ -78,7 +86,10 @@ type Status struct {
 	AgreementAccepted bool `json:"agreement_accepted"`
 	// CurrentMode is the user's decision for the current network
 	// (policy.Mode*); "" means the user still has to decide.
-	CurrentMode      string        `json:"current_mode"`
+	CurrentMode string `json:"current_mode"`
+	// UpstreamMode is the user's decision for beyond the current network's
+	// gateway: policy.UpstreamActive or policy.UpstreamPassive.
+	UpstreamMode     string        `json:"upstream_mode"`
 	Scanning         bool          `json:"scanning"`
 	CurrentNetworkID int64         `json:"current_network_id"`
 	Connection       *netinfo.Info `json:"connection"`
@@ -129,6 +140,7 @@ type Engine struct {
 	described  map[string]time.Time        // UPnP description URL -> last fetch; sweep goroutine only
 	upnp       map[string]*announcement    // last UPnP description by IP; sweep goroutine only
 	wan        map[string]*ssdp.WANService // gateway WAN services by description URL; sweep goroutine only
+	traced     map[string]time.Time        // last route trace by network key; sweep goroutine only
 	netbios    map[string]netbiosName      // NetBIOS answers by MAC, guarded by announceMu
 
 	activity  *activityLog
@@ -150,6 +162,9 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 	if cfg.HostnameTTL <= 0 {
 		cfg.HostnameTTL = DefaultHostnameTTL
 	}
+	if cfg.TraceEvery <= 0 {
+		cfg.TraceEvery = DefaultTraceEvery
+	}
 	return &Engine{
 		cfg: cfg, store: st, vendors: vendors, hub: hub, log: log,
 		nudge:     discovery.Nudge,
@@ -164,6 +179,7 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 		described: map[string]time.Time{},
 		upnp:      map[string]*announcement{},
 		wan:       map[string]*ssdp.WANService{},
+		traced:    map[string]time.Time{},
 		netbios:   map[string]netbiosName{},
 		activity:  newActivityLog(1000),
 	}
@@ -251,6 +267,7 @@ func (e *Engine) SetAgreement(accepted bool) {
 	e.status.AgreementAccepted = accepted
 	if !accepted {
 		e.status.CurrentMode = policy.ModePending
+		e.status.UpstreamMode = policy.UpstreamPassive
 	}
 	e.mu.Unlock()
 	e.TriggerScan()
@@ -274,6 +291,31 @@ func (e *Engine) sweepAllowed() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return !e.cfg.Passive && e.status.AgreementAccepted && e.status.CurrentMode == policy.ModeActive
+}
+
+// upstreamAllowed reports whether probing beyond the gateway (route
+// tracing) is permitted right now: the agreement is accepted, the agent
+// isn't forced passive, the network is monitored, and the user turned on
+// active mode beyond the gateway for it.
+func (e *Engine) upstreamAllowed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.cfg.Passive && e.status.AgreementAccepted && policy.RecordsDevices(e.status.CurrentMode) &&
+		e.status.UpstreamMode == policy.UpstreamActive
+}
+
+// anyActive reports whether either side may send anything.
+func (e *Engine) anyActive() bool { return e.sweepAllowed() || e.upstreamAllowed() }
+
+// SetUpstreamMode tells the engine the user changed a network's mode
+// beyond the gateway, so tracing stops at once when it's no longer allowed.
+func (e *Engine) SetUpstreamMode(networkID int64, mode string) {
+	e.mu.Lock()
+	if e.status.CurrentNetworkID == networkID {
+		e.status.UpstreamMode = mode
+	}
+	e.mu.Unlock()
+	e.TriggerScan()
 }
 
 func (e *Engine) agreed() bool {
@@ -335,6 +377,7 @@ func (e *Engine) refreshAndReport(ctx context.Context) {
 		e.status.Upstream = up
 		e.status.CurrentNetworkID = netID
 		e.status.CurrentMode = network.Mode
+		e.status.UpstreamMode = network.UpstreamMode
 		e.key = info.Key()
 		e.info = info
 	}

@@ -2,7 +2,7 @@
 
 export type DeviceType =
   | "router" | "access_point" | "laptop" | "desktop" | "phone" | "tablet" | "tv"
-  | "printer" | "speaker" | "camera" | "console" | "nas" | "iot" | "unknown";
+  | "printer" | "speaker" | "camera" | "console" | "nas" | "iot" | "server" | "unknown";
 
 export type Connection = "wifi" | "wired" | "uplink" | "unknown";
 
@@ -50,10 +50,19 @@ export interface Network {
   mode_set_at: string;
   /** The user confirmed they own the network or have permission to scan it. */
   authorized: boolean;
-  /** The router's internet-side address, as it reported over UPnP. */
+  /** What Nodex may do beyond this network's gateway (route tracing); "passive" by default. */
+  upstream_mode: UpstreamMode;
+  upstream_mode_set_at: string;
+  /** The router's public (upstream) address, as it reported over UPnP. */
   public_ip?: string;
   nat?: NatKind;
   public_ip_at: string;
+  /** Set for organisations beyond the gateway, drawn like networks (client-side only). */
+  remote?: RemoteNetwork;
+  /** Text under the platform name, for remote networks. */
+  meta?: string;
+  /** Who owns the router's public address: usually the internet provider. */
+  public_owner?: Owner;
   devices: Device[];
 }
 
@@ -72,6 +81,7 @@ export interface Resolver {
   ip: string;
   kind: AddressKind;
   gateway?: boolean;
+  owner?: Owner;
 }
 
 export interface Tunnel {
@@ -86,6 +96,7 @@ export interface Upstream {
 }
 
 export type NetworkMode = "" | "active" | "passive" | "ignored";
+export type UpstreamMode = "active" | "passive";
 
 export interface Consent {
   version: string;
@@ -119,6 +130,7 @@ export interface Status {
   passive: boolean;
   agreement_accepted: boolean;
   current_mode: NetworkMode;
+  upstream_mode: UpstreamMode;
   sweep: SweepStatus;
   scanning: boolean;
   current_network_id: number;
@@ -131,6 +143,103 @@ export interface Status {
   record_connections: boolean;
 }
 
+/** Who owns a public address (from the offline address-owner database). */
+export interface Owner {
+  asn: number;
+  name: string;
+  country?: string;
+}
+
+/** "CLOUDFLARENET - Cloudflare, Inc." → "Cloudflare, Inc.". */
+export function ownerName(o: Owner): string {
+  const dash = o.name.indexOf(" - ");
+  return dash > 0 ? o.name.slice(dash + 3) : o.name;
+}
+
+/** "CLOUDFLARENET - Cloudflare, Inc." → "Cloudflare, Inc. (AS13335, US)". */
+export function ownerLabel(o: Owner | undefined | null): string {
+  if (!o) return "";
+  return `${ownerName(o)} (AS${o.asn}${o.country ? `, ${o.country}` : ""})`;
+}
+
+export interface Place {
+  code: string;
+  city: string;
+  country?: string;
+}
+
+/** An address beyond the gateway with everything identified about it. */
+export interface RemoteHostInfo {
+  ip: string;
+  hostname?: string;
+  services?: string[];
+  roles?: string[];
+  hop?: number;
+  rtt_ms?: number;
+  /** Routers (in order) on the learned route to this host. */
+  route?: string[];
+  networks: number[];
+  /** The company network (AS) this address belongs to. */
+  network?: Owner;
+  product?: string;
+  uses?: string[];
+  place?: Place;
+  first_seen: string;
+  last_seen: string;
+  seen_count: number;
+  online: boolean;
+}
+
+/** A step between two routers on learned routes; "gateway:<id>" is a local router. */
+export interface RemoteLink {
+  from: string;
+  to: string;
+  count: number;
+}
+
+export interface RemoteMap {
+  networks: RemoteNetwork[];
+  links: RemoteLink[];
+}
+
+/** An organisation's network and the hosts of it Nodex knows. */
+export interface RemoteNetwork {
+  key: string;
+  /** The company, e.g. "Google LLC"; one platform per company. */
+  company?: string;
+  /** The company's network with the most known hosts. */
+  owner?: Owner;
+  /** All of the company's networks (AS numbers) seen. */
+  networks?: Owner[];
+  hosts: RemoteHostInfo[];
+}
+
+const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+/** "GB" → "United Kingdom". */
+export function countryName(code?: string): string {
+  if (!code) return "";
+  try {
+    return regionNames.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+export interface PathHop {
+  hop: number;
+  /** "" when this hop didn't answer. */
+  ip: string;
+  rtt_ms: number;
+  owner?: Owner;
+}
+
+export interface RoutePath {
+  target: string;
+  reached: boolean;
+  at: string;
+  hops: PathHop[];
+}
+
 export interface RemoteHost {
   id: number;
   network_id: number;
@@ -141,6 +250,7 @@ export interface RemoteHost {
   first_seen: string;
   last_seen: string;
   seen_count: number;
+  owner?: Owner;
 }
 
 const portNames: Record<string, string> = {
@@ -217,10 +327,14 @@ export const api = {
   withdraw: () => request<Consent>("/api/consent", { method: "DELETE" }),
   setMode: (networkId: number, mode: Exclude<NetworkMode, "">, authorized: boolean) =>
     request<Network>(`/api/networks/${networkId}/mode`, { method: "PUT", body: JSON.stringify({ mode, authorized }) }),
+  remoteNetworks: () => request<RemoteMap>("/api/remote-networks"),
+  path: (networkId: number) => request<RoutePath>(`/api/networks/${networkId}/path`),
   remoteHosts: (networkId: number, limit = 100) =>
     request<RemoteHost[]>(`/api/networks/${networkId}/remote-hosts?limit=${limit}`),
   setRecordConnections: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/settings/record-connections", { method: "PUT", body: JSON.stringify({ enabled }) }),
+  setUpstreamMode: (networkId: number, mode: UpstreamMode, acknowledged: boolean) =>
+    request<Network>(`/api/networks/${networkId}/upstream-mode`, { method: "PUT", body: JSON.stringify({ mode, acknowledged }) }),
   forget: (networkId: number) => request<void>(`/api/networks/${networkId}`, { method: "DELETE" }),
   rename: (networkId: number, name: string) =>
     request<Network>(`/api/networks/${networkId}`, { method: "PATCH", body: JSON.stringify({ name }) }),
