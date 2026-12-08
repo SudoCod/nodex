@@ -3,6 +3,9 @@
 Thanks for helping build Nodex. This guide covers what you need installed, how the code is laid
 out, and what a pull request needs before it can be merged.
 
+If you use an AI coding assistant, point it at [AGENTS.md](AGENTS.md). It contains the same rules
+in more detail, written for AI tools, so generated changes follow the project's conventions.
+
 ## Requirements
 
 | Tool    | Version | Needed for                                     |

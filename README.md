@@ -282,6 +282,11 @@ Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first. It covers the required tools 
 Node.js 20+ for dashboard work), the branch workflow, the checks every pull request must pass, and
 the rules for discovery probes and test data.
 
+Using an AI coding assistant? It should follow **[AGENTS.md](AGENTS.md)**, which most tools read
+automatically (Claude Code through `CLAUDE.md`, GitHub Copilot through
+`.github/copilot-instructions.md`). It spells out the consent, traffic, privacy and legal rules
+that every change must keep.
+
 ## License
 
 Nodex is licensed under the [Apache License 2.0](LICENSE).
