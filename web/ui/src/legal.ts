@@ -2,7 +2,7 @@
 // internal/policy/policy.go: when you change what users agree to, bump both,
 // and every user is asked to accept again before Nodex resumes.
 
-export const POLICY_VERSION = "2026-12-08.2";
+export const POLICY_VERSION = "2026-12-08.3";
 
 export interface LegalSection {
   id: string;
@@ -56,6 +56,7 @@ export const sections: LegalSection[] = [
       "Passive mode: Nodex only reads what this computer already knows about the network (its ARP table). It sends no packets of its own. You will only see devices that have talked to this computer recently.",
       "Active mode: in addition, Nodex slowly sends one tiny packet at a time to addresses it hasn't heard from, at most 2 per second by default (never more than 10). A full pass runs when you join the network and then every 30 minutes; in between it is silent. It also looks up device names from the network's DNS server, at most two at a time, and caches the answers for hours.",
       "Also in active mode, once per pass, Nodex asks devices to describe themselves using the standard local discovery protocols that phones and computers already use: up to three Multicast DNS (Bonjour) questions and one SSDP (UPnP) search. Like the operating system's own Bonjour service, it listens for the Bonjour answers on the shared multicast address, but only for the few seconds after its own questions. For each device that publishes a UPnP description, Nodex downloads that small file from the device, at the same slow rate and at most once a day. From these answers it records the device's announced name, model, manufacturer and service types; it never records serial numbers.",
+      "Also in active mode, after each pass, Nodex asks each device it has found for its NetBIOS name (the computer name Windows PCs, file servers and many network drives answer to): one small packet to the device, one device at a time at the same slow rate, at most once a day per device. It records only the name.",
       "Nodex never scans ports, guesses passwords, exploits devices or sends anything beyond the above.",
     ],
   },
@@ -66,7 +67,7 @@ export const modeInfo = {
     title: "Learn actively",
     tag: "Owner or permission",
     description:
-      "Reads this computer's network tables, slowly sends tiny packets to find quiet devices, and asks devices to describe themselves (Bonjour/UPnP). At most 2 packets per second, a pass every 30 minutes.",
+      "Reads this computer's network tables, slowly sends tiny packets to find quiet devices, and asks devices to describe themselves (Bonjour/UPnP/NetBIOS). At most 2 packets per second, a pass every 30 minutes.",
     finds: "Finds nearly every device on the network, often with its real name and model.",
   },
   passive: {

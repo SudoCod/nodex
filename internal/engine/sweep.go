@@ -5,7 +5,6 @@ import (
 	"net"
 	"time"
 
-	"github.com/SudoCod/nodex/internal/arp"
 	"github.com/SudoCod/nodex/internal/discovery"
 	"github.com/SudoCod/nodex/internal/netinfo"
 )
@@ -140,6 +139,15 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 			e.triggerRefresh()
 		})
 
+	// Then ask the devices found so far for their NetBIOS names: one
+	// packet per device, at most once a day.
+	if stopped == "" && ctx.Err() == nil {
+		if asked := e.askNetBIOSNames(ctx, info); asked > 0 {
+			sent += asked
+			e.setSweep(func(s *SweepStatus) { s.Probes += asked })
+		}
+	}
+
 	e.setSweep(func(s *SweepStatus) {
 		s.Active = false
 		s.LastPass = time.Now()
@@ -160,7 +168,7 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 
 func (e *Engine) knownIPs(ctx context.Context) map[string]bool {
 	known := map[string]bool{}
-	entries, err := arp.Table(ctx)
+	entries, err := e.table(ctx)
 	if err != nil {
 		return known
 	}

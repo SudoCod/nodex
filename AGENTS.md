@@ -31,6 +31,7 @@ internal/
   discovery/          Hosts(), Nudge(), Trickle() (rate-limited sweep), ReverseDNS()
   mdns/               Browse(): ≤3 mDNS packets, answers read on the shared mDNS port for seconds
   ssdp/               Search() (one M-SEARCH) and Describe() (safe fetch of a device's UPnP XML)
+  netbios/            Query(): one unicast Node Status packet to a host's UDP 137, reads its name
   engine/             refresh loop, background sweep (sweep.go), live event hub
   classify/           device type and connection guesses
   oui/                IEEE vendor database (downloaded monthly, cached)
@@ -93,7 +94,7 @@ Nodex learns slowly. It must never flood a network.
 - All active probing **MUST** go through `discovery.Trickle`, which sends one packet at a time
   at `-probe-rate` (default 2/s), hard-capped by `discovery.MaxProbeRate` (10/s). Never raise
   the cap, add goroutine fan-out to many hosts, or send bursts.
-- Discovery that asks devices about themselves (mDNS, SSDP) runs once per sweep pass, only on
+- Discovery that asks devices about themselves (mDNS, SSDP, NetBIOS) runs once per sweep pass, only on
   active networks. The mDNS client may join the mDNS group only for the few seconds of its own
   browse (as the OS's Bonjour service does) and reads only mDNS responses; SSDP uses an ephemeral
   port. Never capture other traffic (no promiscuous mode, no packet capture, no long-lived

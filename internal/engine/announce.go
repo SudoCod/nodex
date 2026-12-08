@@ -8,6 +8,7 @@ import (
 
 	"github.com/SudoCod/nodex/internal/discovery"
 	"github.com/SudoCod/nodex/internal/mdns"
+	"github.com/SudoCod/nodex/internal/netbios"
 	"github.com/SudoCod/nodex/internal/netinfo"
 	"github.com/SudoCod/nodex/internal/ssdp"
 )
@@ -31,9 +32,15 @@ type announcers struct {
 	browse   func(context.Context, mdns.Options) (map[string]*mdns.Device, int, error)
 	search   func(context.Context, ssdp.Options) (map[string]*ssdp.Response, int, error)
 	describe func(context.Context, string, net.IP) (*ssdp.Description, error)
+	nbstat   func(context.Context, net.IP) (*netbios.Status, error)
 }
 
-var defaultAnnouncers = announcers{browse: mdns.Browse, search: ssdp.Search, describe: ssdp.Describe}
+var defaultAnnouncers = announcers{
+	browse: mdns.Browse, search: ssdp.Search, describe: ssdp.Describe,
+	nbstat: func(ctx context.Context, ip net.IP) (*netbios.Status, error) {
+		return netbios.Query(ctx, ip, netbios.DefaultWait)
+	},
+}
 
 // askDevices runs the mDNS and SSDP queries for one sweep pass and returns
 // how many packets (and HTTP requests) were sent. Every step checks that
