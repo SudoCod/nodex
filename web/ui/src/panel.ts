@@ -1,5 +1,5 @@
 // The details panel shown when something in the world is clicked.
-import { api, displayName, isOnline, type Device, type Graph, type Network } from "./api";
+import { api, displayName, isOnline, isSet, type Device, type Graph, type Network } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
 import { hex, typeColor, typeName, typeOrder } from "./theme";
@@ -171,9 +171,16 @@ export function internetPanel(graph: Graph): HTMLElement {
     ]) : h("p", { class: "note" }, s.last_error ? `Not connected: ${s.last_error}` : "No active network."),
     h("h3", {}, "Agent"),
     facts([
-      ["Mode", s.passive ? "Passive (no sweeps)" : "Active (subnet sweep)"],
-      ["Last scan", s.last_scan && !s.last_scan.startsWith("0001") ? `${when(s.last_scan)} (${ago(s.last_scan)})` : "Never"],
-      ["Status", s.scanning ? "Scanning…" : "Idle"],
+      ["Mode", s.passive ? "Passive: sends no probes" : "Learning slowly in the background"],
+      ["Last refresh", isSet(s.last_scan) ? `${when(s.last_scan)} (${ago(s.last_scan)})` : "Never"],
+      ["Probe rate", s.passive ? null : `At most ${s.sweep.rate} per second`],
+      ["Sweep", s.passive ? null : s.sweep.active
+        ? `In progress: ${s.sweep.done}/${s.sweep.total} addresses, ${s.sweep.probes} probes sent`
+        : isSet(s.sweep.next_pass) ? `Next pass ${new Date(s.sweep.next_pass).toLocaleTimeString()}` : "Waiting"],
+      ["Last sweep", s.passive || !isSet(s.sweep.last_pass) ? null : `${when(s.sweep.last_pass)} (${s.sweep.probes} probes)`],
     ]),
+    h("p", { class: "note" }, s.passive
+      ? "Nodex only reads what this computer already knows about the network."
+      : "Nodex reads this computer's own network tables every minute, which sends nothing. In the background it sends one small packet at a time to addresses it hasn't heard from, never faster than the probe rate."),
   );
 }

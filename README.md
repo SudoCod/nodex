@@ -87,7 +87,8 @@ Each method is a self-contained **probe**. Nodex runs whichever probes the curre
 | TCP connect scan         | Open ports                                        | No               |
 | Banner grabbing          | HTTP server/title, SSH version, TLS certificates  | No               |
 | SNMP                     | System description, interfaces                    | No               |
-| ARP sweep                | Every live host on the subnet                     | Yes              |
+| Slow subnet sweep        | Quiet hosts the OS hasn't talked to yet           | No               |
+| Raw ARP sweep            | Every live host, including firewalled ones        | Yes              |
 | Passive sniffing         | DHCP fingerprints (OS), hostnames, broadcast chat | Yes              |
 | TCP/IP fingerprinting    | OS guess from TTL and TCP window size             | Yes              |
 | nmap integration         | Detailed OS and service detection (if installed)  | Depends          |
@@ -101,7 +102,7 @@ nodex/
 │   ├── netinfo/        # detects the current interface, subnet, gateway, DNS, SSID
 │   ├── netid/          # network fingerprinting
 │   ├── arp/            # reads the OS ARP table (Linux, macOS/BSD, Windows)
-│   ├── discovery/      # subnet sweep and reverse DNS
+│   ├── discovery/      # rate-limited subnet sweep and reverse DNS
 │   ├── oui/            # MAC vendor lookup (IEEE registry, cached)
 │   ├── mac/            # MAC address parsing and classification
 │   ├── classify/       # device type and connection guesses
@@ -122,17 +123,37 @@ go build -o nodex ./cmd/nodex
 ./nodex
 ```
 
-Then open **http://127.0.0.1:7878**. Nodex scans immediately, every 2 minutes afterwards, and
-whenever you move to a different network. On the first run it downloads the IEEE vendor database
-(about 4 MB) into the data directory.
+Then open **http://127.0.0.1:7878**. Nodex starts learning the network straight away and keeps
+learning slowly in the background (see [Network impact](#network-impact)). On the first run it
+downloads the IEEE vendor database (about 4 MB) into the data directory.
 
-| Flag        | Default                    | Description                                  |
-|-------------|----------------------------|----------------------------------------------|
-| `-addr`     | `127.0.0.1:7878`           | Dashboard address                            |
-| `-data`     | OS config dir + `/nodex`   | Where the database and vendor cache live     |
-| `-passive`  | `false`                    | Don't sweep the subnet; only read what the OS already knows |
-| `-interval` | `2m`                       | Time between scans                           |
-| `-v`        | `false`                    | Verbose logging                              |
+| Flag           | Default                  | Description                                              |
+|----------------|--------------------------|----------------------------------------------------------|
+| `-addr`        | `127.0.0.1:7878`         | Dashboard address                                        |
+| `-data`        | OS config dir + `/nodex` | Where the database and vendor cache live                 |
+| `-passive`     | `false`                  | Send no probes; only read what the OS already knows      |
+| `-interval`    | `1m`                     | How often to read the local ARP table (sends no packets) |
+| `-probe-rate`  | `2`                      | Maximum probes per second while learning (hard cap: 10)  |
+| `-sweep-every` | `30m`                    | Time between background sweep passes                     |
+| `-v`           | `false`                  | Verbose logging                                          |
+
+### Network impact
+
+Nodex learns networks **slowly** and never floods them.
+
+- **Every minute** it reads this computer's own ARP table. This sends nothing.
+- **In the background** it sends one tiny UDP packet at a time to addresses it hasn't heard from,
+  at most `-probe-rate` per second (2 by default, never more than 10). Each packet makes the OS
+  send a single ARP request. Hosts the OS already knows are skipped.
+- A full pass runs **when you join a network** and then every **30 minutes**. On a /24 that's
+  about 250 small packets spread over ~2 minutes, then silence until the next pass.
+- **Hostnames** are looked up once per device, at most two queries at a time, and cached for
+  6 hours.
+- The gateway gets one packet if its MAC address isn't known yet.
+- **Scan** in the dashboard reads the ARP table now and starts a pass if none is running. It's
+  rate-limited like everything else.
+
+Use `-passive` on networks you don't control: Nodex then sends no probes at all.
 
 Build for another OS with `GOOS`/`GOARCH`, for example
 `GOOS=windows GOARCH=amd64 go build -o nodex.exe ./cmd/nodex`.
@@ -184,7 +205,7 @@ version works without elevated privileges.
 **Working today**
 
 - [x] Network detection and fingerprinting (Linux, macOS, Windows)
-- [x] Device discovery from a subnet sweep and the OS ARP table
+- [x] Device discovery from the OS ARP table and a slow, rate-limited sweep
 - [x] Vendor lookup (IEEE OUI), reverse DNS, randomized-MAC detection
 - [x] Device type and connection guesses (Wi-Fi, wired)
 - [x] History: first seen, last seen, change events per network

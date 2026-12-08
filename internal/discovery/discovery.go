@@ -57,40 +57,67 @@ func Nudge(ip net.IP) {
 	_ = conn.Close()
 }
 
-// Sweep nudges every host in the subnet so the ARP table fills up with
-// all live devices, then waits briefly for ARP replies to arrive.
-func Sweep(ctx context.Context, subnet *net.IPNet, self net.IP) {
-	hosts := Hosts(subnet, self)
-	sem := make(chan struct{}, 64)
-	var wg sync.WaitGroup
-	for _, ip := range hosts {
-		if ctx.Err() != nil {
-			break
-		}
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(ip net.IP) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			Nudge(ip)
-		}(ip)
-	}
-	wg.Wait()
+// MaxProbeRate is the hard upper limit on probes per second, whatever the
+// configuration says. Nodex learns networks slowly; it must never flood them.
+const MaxProbeRate = 10.0
 
-	select {
-	case <-ctx.Done():
-	case <-time.After(2 * time.Second):
+// ClampRate keeps a configured probe rate within safe bounds.
+func ClampRate(rate float64) float64 {
+	switch {
+	case rate <= 0:
+		return 1
+	case rate > MaxProbeRate:
+		return MaxProbeRate
 	}
+	return rate
 }
 
-// ReverseDNS looks up hostnames for many IPs concurrently. IPs without a
-// PTR record are absent from the result.
+// Trickle nudges hosts one at a time, at most rate per second, skipping any
+// host for which skip returns true (for example, hosts already in the ARP
+// table). progress, if set, is called after each host. It returns how many
+// probes were sent, and stops early when ctx is cancelled.
+//
+// Spreading probes out keeps the traffic to a single small packet (plus the
+// OS's own ARP request) every so often, instead of a burst of broadcasts.
+func Trickle(ctx context.Context, hosts []net.IP, rate float64, skip func(net.IP) bool,
+	nudge func(net.IP), progress func(done, total int)) int {
+	interval := time.Duration(float64(time.Second) / ClampRate(rate))
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	sent := 0
+	for i, ip := range hosts {
+		if ctx.Err() != nil {
+			return sent
+		}
+		if skip == nil || !skip(ip) {
+			select {
+			case <-ctx.Done():
+				return sent
+			case <-ticker.C:
+			}
+			nudge(ip)
+			sent++
+		}
+		if progress != nil {
+			progress(i+1, len(hosts))
+		}
+	}
+	return sent
+}
+
+// ReverseDNS looks up hostnames for a few IPs at a time. IPs without a
+// PTR record are absent from the result. Callers should cache results and
+// only ask about new or changed devices.
 func ReverseDNS(ctx context.Context, ips []net.IP) map[string]string {
 	result := map[string]string{}
 	var mu sync.Mutex
-	sem := make(chan struct{}, 16)
+	sem := make(chan struct{}, 2)
 	var wg sync.WaitGroup
 	for _, ip := range ips {
+		if ctx.Err() != nil {
+			break
+		}
 		sem <- struct{}{}
 		wg.Add(1)
 		go func(ip string) {

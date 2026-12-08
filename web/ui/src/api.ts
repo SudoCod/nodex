@@ -23,6 +23,8 @@ export interface Device {
   type_label: string;
   connection: Connection;
   connection_known: boolean;
+  /** Seen recently enough (within a sweep cycle) to count as present. */
+  online: boolean;
 }
 
 export interface Network {
@@ -50,8 +52,19 @@ export interface Connectivity {
   ssid: string;
 }
 
+export interface SweepStatus {
+  active: boolean;
+  done: number;
+  total: number;
+  probes: number;
+  rate: number;
+  last_pass: string;
+  next_pass: string;
+}
+
 export interface Status {
   passive: boolean;
+  sweep: SweepStatus;
   scanning: boolean;
   current_network_id: number;
   connection: Connectivity | null;
@@ -105,9 +118,13 @@ export const api = {
   },
 };
 
-/** A device is online if it was seen in its network's latest scan. */
-export function isOnline(d: Device, n: Network): boolean {
-  return new Date(d.last_seen).getTime() >= new Date(n.last_seen).getTime();
+/** Whether a device counts as present; decided by the agent. */
+export function isOnline(d: Device, _n?: Network): boolean {
+  return d.online;
+}
+
+export function isSet(iso: string | undefined): boolean {
+  return !!iso && !iso.startsWith("0001");
 }
 
 export function displayName(d: Device): string {
