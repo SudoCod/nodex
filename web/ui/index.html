@@ -50,7 +50,11 @@
 
   <section id="console" class="console" hidden aria-label="Activity">
     <header class="console-bar">
-      <span class="lights"><i></i><i></i><i></i></span>
+      <span class="lights">
+        <button id="console-close" class="light close" type="button" title="Close (`)" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 3l4 4M7 3l-4 4"/></svg></button>
+        <button id="console-min" class="light min" type="button" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 5h5"/></svg></button>
+        <button id="console-max" class="light max" type="button" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 6.5V3h3.5M7 3.5V7H3.5"/></svg></button>
+      </span>
       <span class="title">nodex · activity</span>
       <div class="filters">
         <button type="button" data-filter="all">All</button>
@@ -60,7 +64,6 @@
       <span class="spacer"></span>
       <button id="console-follow" class="tool active" type="button" title="Following new lines (click to pause)">↓</button>
       <button id="console-clear" class="tool" type="button" title="Clear">⌫</button>
-      <button id="console-close" class="tool" type="button" title="Close (`)">×</button>
     </header>
     <div id="console-body" class="console-body"></div>
     <footer id="console-status" class="console-status"></footer>

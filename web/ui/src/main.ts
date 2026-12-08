@@ -383,6 +383,19 @@ void loadConsent().then(() => refresh());
 setInterval(() => void refresh(), 30_000);
 initConsole();
 
+// While a learning pass runs, keep its progress current (top pill and
+// console footer) without reloading the whole graph.
+setInterval(async () => {
+  if (!graph || !(graph.status.sweep.active || graph.status.scanning)) return;
+  try {
+    graph.status = await api.status();
+    renderStatus();
+    setConsoleStatus(graph.status);
+  } catch {
+    /* the next full refresh will report the problem */
+  }
+}, 2000);
+
 // Show the controls hint only on the first visit.
 if (!localStorage.getItem("nodex.hint")) {
   localStorage.setItem("nodex.hint", "seen");

@@ -139,6 +139,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   graph: () => request<Graph>("/api/graph"),
+  status: () => request<Status>("/api/status"),
   events: (networkId: number, limit = 30) =>
     request<NodexEvent[]>(`/api/networks/${networkId}/events?limit=${limit}`),
   scan: () => request<void>("/api/scan", { method: "POST" }),

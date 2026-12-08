@@ -147,7 +147,30 @@ async function open(): Promise<void> {
 
 function close(): void {
   el().hidden = true;
+  setWindow("normal");
   localStorage.setItem("nodex.console", "closed");
+}
+
+type WindowState = "normal" | "minimized" | "maximized";
+let windowState: WindowState = "normal";
+let restoreStyle = "";
+
+/** macOS-style window states: minimized shows only the title bar. */
+function setWindow(state: WindowState): void {
+  const win = el();
+  if (windowState === "normal" && state !== "normal") restoreStyle = win.getAttribute("style") ?? "";
+  if (state === "normal") {
+    if (restoreStyle) win.setAttribute("style", restoreStyle);
+    else win.removeAttribute("style");
+  } else {
+    win.removeAttribute("style"); // the CSS for each state positions the window
+  }
+  windowState = state;
+  win.classList.toggle("minimized", state === "minimized");
+  win.classList.toggle("maximized", state === "maximized");
+  $("#console-max").title = state === "maximized" ? "Restore" : "Maximize";
+  $("#console-min").title = state === "minimized" ? "Restore" : "Minimize";
+  if (state !== "minimized" && follow) body().scrollTop = body().scrollHeight;
 }
 
 export function toggleConsole(): void {
@@ -169,7 +192,7 @@ function draggable(): void {
   const bar = $("#console .console-bar");
   let start: { x: number; y: number; left: number; top: number } | null = null;
   bar.addEventListener("pointerdown", (e) => {
-    if ((e.target as HTMLElement).closest("button")) return;
+    if ((e.target as HTMLElement).closest("button") || windowState !== "normal") return;
     const r = win.getBoundingClientRect();
     start = { x: e.clientX, y: e.clientY, left: r.left, top: r.top };
     bar.setPointerCapture(e.pointerId);
@@ -186,6 +209,13 @@ function draggable(): void {
 export function initConsole(): void {
   $("#activity-btn").addEventListener("click", toggleConsole);
   $("#console-close").addEventListener("click", close);
+  $("#console-min").addEventListener("click", () => setWindow(windowState === "minimized" ? "normal" : "minimized"));
+  $("#console-max").addEventListener("click", () => setWindow(windowState === "maximized" ? "normal" : "maximized"));
+  // Double-clicking the title bar toggles maximize, as on macOS.
+  $("#console .console-bar").addEventListener("dblclick", (e) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    setWindow(windowState === "maximized" ? "normal" : "maximized");
+  });
   $("#console-clear").addEventListener("click", () => {
     lines.length = 0;
     render();
