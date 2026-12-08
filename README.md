@@ -141,7 +141,7 @@ downloads the IEEE vendor database (about 4 MB) into the data directory.
 
 | Flag           | Default                  | Description                                              |
 |----------------|--------------------------|----------------------------------------------------------|
-| `-addr`        | `127.0.0.1:7878`         | Dashboard address                                        |
+| `-addr`        | `127.0.0.1:7878`         | Dashboard address(es), comma-separated                   |
 | `-data`        | OS config dir + `/nodex` | Where the database and vendor cache live                 |
 | `-passive`     | `false`                  | Send no probes; only read what the OS already knows      |
 | `-interval`    | `1m`                     | How often to read the local ARP table (sends no packets) |
@@ -301,7 +301,7 @@ version works without elevated privileges.
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
 - [ ] Access token for exposing the dashboard to other machines
-- [ ] Listening on several addresses at once (for example localhost and Tailscale)
+- [x] Listening on several addresses at once (for example localhost and Tailscale)
 - [ ] Release binaries for each platform
 
 ## Security and responsible use
@@ -312,9 +312,12 @@ version works without elevated privileges.
 
 - The dashboard binds to `127.0.0.1` by default and rejects requests whose `Host` isn't a loopback
   name, which blocks DNS-rebinding attacks.
-- If you bind it to another address with `-addr` (for example a Tailscale IP), anyone who can reach
-  that address can see the dashboard: there's no login yet. Never bind it to a LAN or public
-  address you don't trust.
+- `-addr` takes several addresses, for example `-addr 127.0.0.1:7878,100.64.0.7:7878` to reach
+  the dashboard locally and over Tailscale. Requests must then use one of those IPs (or a
+  loopback name) as the host; other names are refused, so DNS rebinding stays blocked. Binding to
+  `0.0.0.0` or a hostname turns that check off.
+- On any non-loopback address, anyone who can reach it can see and control the dashboard: there's
+  no login yet. Never bind it to a LAN or public address you don't trust.
 - The database holds a map of every network you have visited. Treat it as sensitive.
 - Found a vulnerability? Please report it privately; see [SECURITY.md](SECURITY.md).
 - **Only actively scan networks you own or are authorised to test.** On public, hotel or corporate networks, use passive mode. Port scanning can break acceptable-use policies and, in some places, the law.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -246,5 +247,22 @@ func TestRecordConnections(t *testing.T) {
 	}
 	if rec := send(s, "PUT", url, `not json`); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad body: %d", rec.Code)
+	}
+}
+
+func TestAllowHosts(t *testing.T) {
+	s := newServer(t)
+	s.AllowHosts(net.ParseIP("100.64.0.7"), net.ParseIP("fd7a:115c:a1e0::7"))
+	for host, want := range map[string]int{
+		"127.0.0.1:7878":              http.StatusOK,
+		"100.64.0.7:7878":             http.StatusOK,
+		"[fd7a:115c:a1e0::7]:7878":    http.StatusOK,
+		"100.64.0.8:7878":             http.StatusForbidden,
+		"rebind.example:7878":         http.StatusForbidden,
+		"100.64.0.7.nip.example:7878": http.StatusForbidden,
+	} {
+		if got := do(s, "GET", "/api/networks", host, nil); got != want {
+			t.Errorf("host %s: got %d, want %d", host, got, want)
+		}
 	}
 }

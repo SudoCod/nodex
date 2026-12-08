@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,7 +39,7 @@ func defaultDataDir() string {
 }
 
 func run() error {
-	addr := flag.String("addr", "127.0.0.1:7878", "address for the dashboard to listen on")
+	addr := flag.String("addr", "127.0.0.1:7878", "address(es) for the dashboard to listen on, comma-separated (e.g. 127.0.0.1:7878,100.64.0.7:7878)")
 	dataDir := flag.String("data", defaultDataDir(), "directory for the database and caches")
 	passive := flag.Bool("passive", false, "send no probes; only read what the OS already knows")
 	interval := flag.Duration("interval", engine.DefaultRefreshInterval, "how often to read the local ARP table (sends no packets)")
@@ -66,14 +67,14 @@ func run() error {
 	}
 	defer st.Close()
 
-	host, _, err := net.SplitHostPort(*addr)
+	addrs, extra, loopbackOnly, err := parseAddrs(*addr)
 	if err != nil {
-		return fmt.Errorf("invalid -addr: %w", err)
+		return err
 	}
-	ip := net.ParseIP(host)
-	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
-	if !loopback {
-		log.Warn("dashboard is reachable from other machines; it has no authentication yet", "addr", *addr)
+	for _, a := range addrs {
+		if host, _, _ := net.SplitHostPort(a); !isLoopback(host) {
+			log.Warn("dashboard is reachable from other machines; it has no authentication yet", "addr", a)
+		}
 	}
 
 	hub := engine.NewHub()
@@ -93,12 +94,21 @@ func run() error {
 	}, st, vendors, hub, log)
 	close(vendorsReady)
 
-	ln, err := net.Listen("tcp", *addr)
-	if err != nil {
-		return err
+	listeners := make([]net.Listener, 0, len(addrs))
+	for _, a := range addrs {
+		ln, err := net.Listen("tcp", a)
+		if err != nil {
+			for _, l := range listeners {
+				l.Close()
+			}
+			return err
+		}
+		listeners = append(listeners, ln)
 	}
+	handler := api.New(st, eng, hub, web.FS(), loopbackOnly, log)
+	handler.AllowHosts(extra...)
 	srv := &http.Server{
-		Handler:           api.New(st, eng, hub, web.FS(), loopback, log),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -111,10 +121,56 @@ func run() error {
 	}()
 
 	cfg := eng.Config()
-	log.Info("Nodex is running", "dashboard", "http://"+ln.Addr().String(), "data", *dataDir, "passive", cfg.Passive,
-		"probes_per_second", cfg.ProbeRate, "sweep_every", cfg.SweepEvery)
-	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	errs := make(chan error, len(listeners))
+	for _, ln := range listeners {
+		log.Info("Nodex is running", "dashboard", "http://"+ln.Addr().String(), "data", *dataDir, "passive", cfg.Passive,
+			"probes_per_second", cfg.ProbeRate, "sweep_every", cfg.SweepEvery)
+		go func(ln net.Listener) { errs <- srv.Serve(ln) }(ln)
+	}
+	for range listeners {
+		if err := <-errs; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			_ = srv.Close()
+			return err
+		}
 	}
 	return nil
+}
+
+// parseAddrs splits a comma-separated -addr value. It returns the
+// addresses, the non-loopback IPs to accept as Host headers, and whether
+// the Host check can stay on (false when listening on all interfaces or
+// on a name, where the expected Host isn't known).
+func parseAddrs(value string) (addrs []string, extra []net.IP, hostCheck bool, err error) {
+	hostCheck = true
+	seen := map[string]bool{}
+	for _, a := range strings.Split(value, ",") {
+		a = strings.TrimSpace(a)
+		if a == "" || seen[a] {
+			continue
+		}
+		seen[a] = true
+		host, _, err := net.SplitHostPort(a)
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("invalid -addr %q: %w", a, err)
+		}
+		addrs = append(addrs, a)
+		if isLoopback(host) {
+			continue
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || ip.IsUnspecified() {
+			hostCheck = false
+			continue
+		}
+		extra = append(extra, ip)
+	}
+	if len(addrs) == 0 {
+		return nil, nil, false, errors.New("-addr is empty")
+	}
+	return addrs, extra, hostCheck, nil
+}
+
+func isLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
