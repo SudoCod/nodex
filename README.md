@@ -192,6 +192,11 @@ Nodex learns networks **slowly** and never floods them.
   after its own questions. For each device with a UPnP description, it downloads that small file
   from the device itself (no redirects, 64 KB limit, at the probe rate), at most once a day. It
   records announced names, models, manufacturers and service types, never serial numbers.
+- **After each pass** (active networks only) it asks each device it knows for its NetBIOS name,
+  the computer name Windows PCs, Samba servers and many NAS boxes answer to: one small UDP packet
+  to port 137 of the device (like `nbtstat -A`), one device at a time at the probe rate, and at
+  most once a day per device, whether it answered or not. It records the name; it ignores
+  everything else in the reply.
 - **Hostnames** are looked up once per device, at most two queries at a time, and cached for
   6 hours.
 - **Scan** in the dashboard reads the ARP table now and starts a pass if none is running. It's
@@ -276,7 +281,7 @@ version works without elevated privileges.
 **Next**
 
 - [x] mDNS / Bonjour and SSDP / UPnP: devices' own names, models and services
-- [ ] NetBIOS / LLMNR names
+- [x] NetBIOS names (Windows PCs, Samba servers, NAS boxes)
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
 - [ ] Access token for exposing the dashboard to other machines

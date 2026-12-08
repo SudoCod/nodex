@@ -101,6 +101,7 @@ type Engine struct {
 	hub     *Hub
 	log     *slog.Logger
 	nudge   func(net.IP)
+	table   func(context.Context) ([]arp.Entry, error) // reads the OS ARP table; tests replace it
 
 	refresh   chan struct{}
 	sweepKick chan struct{}
@@ -117,6 +118,7 @@ type Engine struct {
 	announced  map[string]*announcement // by IP, written by the sweep
 	described  map[string]time.Time     // UPnP description URL -> last fetch; sweep goroutine only
 	upnp       map[string]*announcement // last UPnP description by IP; sweep goroutine only
+	netbios    map[string]netbiosName   // NetBIOS answers by MAC, guarded by announceMu
 
 	activity  *activityLog
 	lastState map[string]string // guarded by mu; see traceState
@@ -140,6 +142,7 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 	return &Engine{
 		cfg: cfg, store: st, vendors: vendors, hub: hub, log: log,
 		nudge:     discovery.Nudge,
+		table:     arp.Table,
 		refresh:   make(chan struct{}, 1),
 		sweepKick: make(chan struct{}, 1),
 		status:    Status{Passive: cfg.Passive, Sweep: SweepStatus{Rate: cfg.ProbeRate}},
@@ -148,6 +151,7 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 		announced: map[string]*announcement{},
 		described: map[string]time.Time{},
 		upnp:      map[string]*announcement{},
+		netbios:   map[string]netbiosName{},
 		activity:  newActivityLog(1000),
 	}
 }
@@ -426,6 +430,9 @@ func (e *Engine) scan(ctx context.Context) (store.Network, *netinfo.Info, error)
 			}
 			o.Name, o.Model, o.Manufacturer, o.Services = a.Name, a.Model, a.Manufacturer, a.Services
 		}
+		if o.Hostname == "" {
+			o.Hostname = e.netbiosNameFor(o.MAC)
+		}
 		o.Vendor = e.vendors.Lookup(o.MAC)
 		o.RandomizedMAC = mac.IsLocallyAdministered(o.MAC)
 
@@ -448,7 +455,7 @@ func (e *Engine) scan(ctx context.Context) (store.Network, *netinfo.Info, error)
 
 // neighbours returns ARP entries that belong to the current subnet.
 func (e *Engine) neighbours(ctx context.Context, info *netinfo.Info) ([]arp.Entry, error) {
-	all, err := arp.Table(ctx)
+	all, err := e.table(ctx)
 	if err != nil {
 		return nil, err
 	}

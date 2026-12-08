@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SudoCod/nodex/internal/arp"
 	"github.com/SudoCod/nodex/internal/mdns"
+	"github.com/SudoCod/nodex/internal/netbios"
 	"github.com/SudoCod/nodex/internal/netinfo"
 	"github.com/SudoCod/nodex/internal/policy"
 	"github.com/SudoCod/nodex/internal/ssdp"
@@ -20,11 +22,15 @@ import (
 func testEngine(cfg Config) *Engine {
 	e := New(cfg, nil, nil, NewHub(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.nudge = func(net.IP) { panic("test sent a real probe; set e.nudge") }
+	e.table = func(context.Context) ([]arp.Entry, error) { return nil, nil }
 	e.ask = announcers{
 		browse: func(context.Context, mdns.Options) (map[string]*mdns.Device, int, error) { return nil, 0, nil },
 		search: func(context.Context, ssdp.Options) (map[string]*ssdp.Response, int, error) { return nil, 0, nil },
 		describe: func(context.Context, string, net.IP) (*ssdp.Description, error) {
 			panic("test fetched a real description; set e.ask.describe")
+		},
+		nbstat: func(context.Context, net.IP) (*netbios.Status, error) {
+			panic("test sent a real NetBIOS query; set e.ask.nbstat")
 		},
 	}
 	return e
@@ -40,8 +46,8 @@ func TestSweepPassIsPaced(t *testing.T) {
 		mu.Unlock()
 	}
 
-	// 203.0.113.0/29 (TEST-NET-3) won't be in the real ARP table, so every
-	// host is probed: 6 usable addresses minus this machine = 5.
+	// The fake ARP table is empty, so every host of 203.0.113.0/29 is
+	// probed: 6 usable addresses minus this machine = 5.
 	_, subnet, _ := net.ParseCIDR("203.0.113.0/29")
 	info := &netinfo.Info{Interface: "test0", IP: net.ParseIP("203.0.113.1").To4(), CIDR: subnet, Gateway: net.ParseIP("203.0.113.6")}
 	e.key = info.Key()
