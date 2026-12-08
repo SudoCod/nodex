@@ -121,33 +121,57 @@ type Description struct {
 	ModelName    string
 	ModelNumber  string
 	DeviceType   string // short form, e.g. "MediaRenderer"
+	// WAN is the router's internet-connection service, if the device is
+	// an internet gateway that publishes one.
+	WAN *WANService
+}
+
+// WANService is the control endpoint of a gateway's WANIPConnection or
+// WANPPPConnection service.
+type WANService struct {
+	Type       string // full service type, e.g. "urn:schemas-upnp-org:service:WANIPConnection:1"
+	ControlURL string // absolute URL on the gateway itself
 }
 
 const maxDescription = 64 << 10
 
-// Describe fetches a device description. It only talks to ip itself, over
-// plain HTTP, with no proxy, no redirects, a short timeout and a size limit.
-func Describe(ctx context.Context, location string, ip net.IP) (*Description, error) {
-	u, err := url.Parse(location)
-	if err != nil {
-		return nil, err
-	}
-	if u.Scheme != "http" || !net.ParseIP(u.Hostname()).Equal(ip) {
-		return nil, fmt.Errorf("ssdp: refusing to fetch %q from %s", location, ip)
-	}
-	client := &http.Client{
+// safeClient talks only plain HTTP, through no proxy, follows no
+// redirects and gives up quickly.
+func safeClient() *http.Client {
+	return &http.Client{
 		Timeout:   3 * time.Second,
 		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errors.New("ssdp: redirects are not followed")
 		},
 	}
+}
+
+// onDevice parses rawURL and checks that it is plain HTTP to ip itself.
+func onDevice(rawURL string, ip net.IP) (*url.URL, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme != "http" || !net.ParseIP(u.Hostname()).Equal(ip) {
+		return nil, fmt.Errorf("ssdp: refusing to contact %q for %s", rawURL, ip)
+	}
+	return u, nil
+}
+
+// Describe fetches a device description. It only talks to ip itself, over
+// plain HTTP, with no proxy, no redirects, a short timeout and a size limit.
+func Describe(ctx context.Context, location string, ip net.IP) (*Description, error) {
+	u, err := onDevice(location, ip)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Nodex UPnP/1.1")
-	resp, err := client.Do(req)
+	resp, err := safeClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -155,18 +179,60 @@ func Describe(ctx context.Context, location string, ip net.IP) (*Description, er
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ssdp: %s", resp.Status)
 	}
-	return parseDescription(io.LimitReader(resp.Body, maxDescription))
+	d, err := parseDescription(io.LimitReader(resp.Body, maxDescription), u)
+	if err != nil {
+		return nil, err
+	}
+	if d.WAN != nil {
+		if _, err := onDevice(d.WAN.ControlURL, ip); err != nil {
+			d.WAN = nil // a control URL pointing elsewhere is never used
+		}
+	}
+	return d, nil
 }
 
-func parseDescription(r io.Reader) (*Description, error) {
+type xmlService struct {
+	ServiceType string `xml:"serviceType"`
+	ControlURL  string `xml:"controlURL"`
+}
+
+type xmlDevice struct {
+	DeviceType   string       `xml:"deviceType"`
+	FriendlyName string       `xml:"friendlyName"`
+	Manufacturer string       `xml:"manufacturer"`
+	ModelName    string       `xml:"modelName"`
+	ModelNumber  string       `xml:"modelNumber"`
+	Services     []xmlService `xml:"serviceList>service"`
+	Devices      []xmlDevice  `xml:"deviceList>device"`
+}
+
+// maxDepth bounds how deep nested devices are searched.
+const maxDepth = 4
+
+func findWAN(d *xmlDevice, depth int) *xmlService {
+	if depth > maxDepth {
+		return nil
+	}
+	for i := range d.Services {
+		t := d.Services[i].ServiceType
+		if strings.HasPrefix(t, "urn:schemas-upnp-org:service:WANIPConnection:") ||
+			strings.HasPrefix(t, "urn:schemas-upnp-org:service:WANPPPConnection:") {
+			return &d.Services[i]
+		}
+	}
+	for i := range d.Devices {
+		if s := findWAN(&d.Devices[i], depth+1); s != nil {
+			return s
+		}
+	}
+	return nil
+}
+
+// parseDescription reads a description fetched from base.
+func parseDescription(r io.Reader, base *url.URL) (*Description, error) {
 	var doc struct {
-		Device struct {
-			DeviceType   string `xml:"deviceType"`
-			FriendlyName string `xml:"friendlyName"`
-			Manufacturer string `xml:"manufacturer"`
-			ModelName    string `xml:"modelName"`
-			ModelNumber  string `xml:"modelNumber"`
-		} `xml:"device"`
+		URLBase string    `xml:"URLBase"`
+		Device  xmlDevice `xml:"device"`
 	}
 	if err := xml.NewDecoder(r).Decode(&doc); err != nil {
 		return nil, err
@@ -181,7 +247,75 @@ func parseDescription(r io.Reader) (*Description, error) {
 	if *d == (Description{}) {
 		return nil, errors.New("ssdp: empty description")
 	}
+	if s := findWAN(&doc.Device, 0); s != nil && base != nil {
+		ref := base
+		if doc.URLBase != "" {
+			if b, err := url.Parse(strings.TrimSpace(doc.URLBase)); err == nil {
+				ref = base.ResolveReference(b)
+			}
+		}
+		if c, err := url.Parse(strings.TrimSpace(s.ControlURL)); err == nil && s.ControlURL != "" {
+			d.WAN = &WANService{Type: strings.TrimSpace(s.ServiceType), ControlURL: ref.ResolveReference(c).String()}
+		}
+	}
 	return d, nil
+}
+
+// maxSOAPReply limits how much of a SOAP reply is read.
+const maxSOAPReply = 16 << 10
+
+// ExternalIP asks a gateway for the address it uses on the internet side,
+// with one UPnP GetExternalIPAddress request to the gateway itself.
+func ExternalIP(ctx context.Context, wan WANService, ip net.IP) (net.IP, error) {
+	u, err := onDevice(wan.ControlURL, ip)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(wan.Type, "urn:schemas-upnp-org:service:WAN") || strings.ContainsAny(wan.Type, "<>&\"\r\n") {
+		return nil, fmt.Errorf("ssdp: unexpected service type %q", wan.Type)
+	}
+	body := `<?xml version="1.0"?>` +
+		`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">` +
+		`<s:Body><u:GetExternalIPAddress xmlns:u="` + wan.Type + `"/></s:Body></s:Envelope>`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
+	req.Header.Set("SOAPAction", `"`+wan.Type+`#GetExternalIPAddress"`)
+	req.Header.Set("User-Agent", "Nodex UPnP/1.1")
+	resp, err := safeClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ssdp: %s", resp.Status)
+	}
+	return parseExternalIP(io.LimitReader(resp.Body, maxSOAPReply))
+}
+
+func parseExternalIP(r io.Reader) (net.IP, error) {
+	dec := xml.NewDecoder(r)
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("ssdp: no external address in reply: %w", err)
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "NewExternalIPAddress" {
+			continue
+		}
+		var v string
+		if err := dec.DecodeElement(&v, &se); err != nil {
+			return nil, err
+		}
+		ip := net.ParseIP(strings.TrimSpace(v))
+		if ip == nil || ip.IsUnspecified() {
+			return nil, errors.New("ssdp: gateway reported no external address")
+		}
+		return ip, nil
+	}
 }
 
 // shortType turns "urn:schemas-upnp-org:device:MediaRenderer:1" into "MediaRenderer".

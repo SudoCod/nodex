@@ -2,7 +2,7 @@
 // internal/policy/policy.go: when you change what users agree to, bump both,
 // and every user is asked to accept again before Nodex resumes.
 
-export const POLICY_VERSION = "2026-12-08.3";
+export const POLICY_VERSION = "2026-12-08.4";
 
 export interface LegalSection {
   id: string;
@@ -42,7 +42,7 @@ export const sections: LegalSection[] = [
     title: "Privacy Notice",
     summary: "Everything stays on this computer. Device details can be personal data, so handle them with care.",
     body: [
-      "What Nodex records: for each network you allow, its name, Wi-Fi name (SSID), address range, gateway and DNS servers; and for each device seen on it, its IP and MAC address, vendor, hostname, and when it was first and last seen.",
+      "What Nodex records: for each network you allow, its name, Wi-Fi name (SSID), address range, gateway and DNS servers, and, in active mode, the public internet address its router reports; and for each device seen on it, its IP and MAC address, vendor, hostname, and when it was first and last seen.",
       "Where it is kept: only in a local database in Nodex's data folder on this computer. Nodex has no accounts, analytics or telemetry, and never uploads what it learns. The only outbound request besides discovery is downloading the public IEEE vendor list about once a month.",
       "Your responsibility: MAC addresses, hostnames and presence information can identify people and are personal data in many jurisdictions (for example under the GDPR). Only collect what you have a legitimate reason to collect, keep the data secure, and delete it when you no longer need it.",
       "Your controls: choose \"Don't monitor\" for a network to delete its devices and stop recording, use \"Forget network\" to delete everything about it, or withdraw your agreement to stop all discovery. Deleting Nodex's data folder removes everything.",
@@ -56,6 +56,7 @@ export const sections: LegalSection[] = [
       "Passive mode: Nodex only reads what this computer already knows about the network (its ARP table). It sends no packets of its own. You will only see devices that have talked to this computer recently.",
       "Active mode: in addition, Nodex slowly sends one tiny packet at a time to addresses it hasn't heard from, at most 2 per second by default (never more than 10). A full pass runs when you join the network and then every 30 minutes; in between it is silent. It also looks up device names from the network's DNS server, at most two at a time, and caches the answers for hours.",
       "Also in active mode, once per pass, Nodex asks devices to describe themselves using the standard local discovery protocols that phones and computers already use: up to three Multicast DNS (Bonjour) questions and one SSDP (UPnP) search. Like the operating system's own Bonjour service, it listens for the Bonjour answers on the shared multicast address, but only for the few seconds after its own questions. For each device that publishes a UPnP description, Nodex downloads that small file from the device, at the same slow rate and at most once a day. From these answers it records the device's announced name, model, manufacturer and service types; it never records serial numbers.",
+      "Also in active mode, once per pass, if the network's router describes its internet connection over UPnP, Nodex asks the router (and only the router) for its public internet address with one small request. It uses the answer to show how the network reaches the internet, for example whether your provider shares one address between customers.",
       "Also in active mode, after each pass, Nodex asks each device it has found for its NetBIOS name (the computer name Windows PCs, file servers and many network drives answer to): one small packet to the device, one device at a time at the same slow rate, at most once a day per device. It records only the name.",
       "Nodex never scans ports, guesses passwords, exploits devices or sends anything beyond the above.",
     ],

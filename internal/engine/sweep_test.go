@@ -32,6 +32,9 @@ func testEngine(cfg Config) *Engine {
 		nbstat: func(context.Context, net.IP) (*netbios.Status, error) {
 			panic("test sent a real NetBIOS query; set e.ask.nbstat")
 		},
+		externalIP: func(context.Context, ssdp.WANService, net.IP) (net.IP, error) {
+			panic("test asked a real router; set e.ask.externalIP")
+		},
 	}
 	return e
 }

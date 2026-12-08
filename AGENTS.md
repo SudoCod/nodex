@@ -30,8 +30,10 @@ internal/
   arp/                reads the OS ARP table (Linux /proc, macOS/BSD `arp -an`, Windows `arp -a`)
   discovery/          Hosts(), Nudge(), Trickle() (rate-limited sweep), ReverseDNS()
   mdns/               Browse(): ≤3 mDNS packets, answers read on the shared mDNS port for seconds
-  ssdp/               Search() (one M-SEARCH) and Describe() (safe fetch of a device's UPnP XML)
+  ssdp/               Search() (one M-SEARCH), Describe() (safe fetch of a device's UPnP XML),
+                      ExternalIP() (one SOAP request asking the router for its public address)
   netbios/            Query(): one unicast Node Status packet to a host's UDP 137, reads its name
+  upstream/           DNS server and interface classification, NAT type (local data only)
   engine/             refresh loop, background sweep (sweep.go), live event hub
   classify/           device type and connection guesses
   oui/                IEEE vendor database (downloaded monthly, cached)

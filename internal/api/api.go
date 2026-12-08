@@ -439,6 +439,10 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
+		if err := s.store.ClearPublicIP(ctx, id); err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	detail := "Set to " + modeDescriptions[mode]
 	if _, err := s.store.AddEvent(ctx, store.Event{NetworkID: id, Kind: "mode_changed", Detail: detail, At: now}); err != nil {

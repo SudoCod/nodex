@@ -50,7 +50,39 @@ export interface Network {
   mode_set_at: string;
   /** The user confirmed they own the network or have permission to scan it. */
   authorized: boolean;
+  /** The router's internet-side address, as it reported over UPnP. */
+  public_ip?: string;
+  nat?: NatKind;
+  public_ip_at: string;
   devices: Device[];
+}
+
+/** "" = the router has a public address. */
+export type NatKind = "" | "carrier_nat" | "double_nat";
+
+export const natLabel: Record<NatKind, string> = {
+  "": "Public address on the router",
+  carrier_nat: "Carrier-grade NAT: your provider shares one public address between customers",
+  double_nat: "Double NAT: the router sits behind another router",
+};
+
+export type AddressKind = "this_computer" | "local" | "private" | "carrier_nat" | "public" | "unknown";
+
+export interface Resolver {
+  ip: string;
+  kind: AddressKind;
+  gateway?: boolean;
+}
+
+export interface Tunnel {
+  name: string;
+  kind: "vpn" | "tailscale" | "zerotier" | "virtual" | "other";
+  addresses: string[];
+}
+
+export interface Upstream {
+  resolvers: Resolver[];
+  tunnels: Tunnel[];
 }
 
 export type NetworkMode = "" | "active" | "passive" | "ignored";
@@ -93,6 +125,8 @@ export interface Status {
   connection: Connectivity | null;
   last_scan: string;
   last_error?: string;
+  /** null until the agreement is accepted. */
+  upstream: Upstream | null;
 }
 
 export interface Graph {

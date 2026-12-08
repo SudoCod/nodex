@@ -35,6 +35,12 @@ type Network struct {
 	// Authorized records that the user confirmed they own the network or
 	// have the owner's permission to scan it.
 	Authorized bool `json:"authorized"`
+	// PublicIP is the address the network's router uses on the internet
+	// side, as the router reported it over UPnP; NAT describes what that
+	// address says about the connection (see package upstream).
+	PublicIP   string    `json:"public_ip,omitempty"`
+	NAT        string    `json:"nat,omitempty"`
+	PublicIPAt time.Time `json:"public_ip_at"`
 }
 
 // Device is a host seen on a network.
@@ -73,6 +79,7 @@ const (
 	EventNetworkJoined     = "network_joined"
 	EventDeviceNew         = "device_new"
 	EventDeviceIPChanged   = "device_ip_changed"
+	EventPublicIPChanged   = "public_ip_changed"
 )
 
 // Store is the Nodex database.
@@ -155,6 +162,11 @@ var migrations = []string{
 	ALTER TABLE devices ADD COLUMN model TEXT NOT NULL DEFAULT '';
 	ALTER TABLE devices ADD COLUMN manufacturer TEXT NOT NULL DEFAULT '';
 	ALTER TABLE devices ADD COLUMN services TEXT NOT NULL DEFAULT '';`,
+
+	// 4: the internet side: the router's public address.
+	`ALTER TABLE networks ADD COLUMN public_ip TEXT NOT NULL DEFAULT '';
+	ALTER TABLE networks ADD COLUMN nat TEXT NOT NULL DEFAULT '';
+	ALTER TABLE networks ADD COLUMN public_ip_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func (s *Store) migrate() error {
@@ -247,16 +259,21 @@ func (s *Store) UpsertNetwork(ctx context.Context, o NetworkObservation, at time
 
 const networkCols = `n.id, n.fingerprint, n.name, n.ssid, n.subnet, n.gateway_ip, n.gateway_mac, n.dns,
 	n.first_seen, n.last_seen, n.scan_count,
-	(SELECT COUNT(*) FROM devices d WHERE d.network_id = n.id), n.mode, n.mode_set_at, n.authorized`
+	(SELECT COUNT(*) FROM devices d WHERE d.network_id = n.id), n.mode, n.mode_set_at, n.authorized,
+	n.public_ip, n.nat, n.public_ip_at`
 
 type scanner interface{ Scan(...any) error }
 
 func scanNetwork(r scanner) (Network, error) {
 	var n Network
 	var dns string
-	var first, last, modeAt int64
+	var first, last, modeAt, publicAt int64
 	err := r.Scan(&n.ID, &n.Fingerprint, &n.Name, &n.SSID, &n.Subnet, &n.GatewayIP, &n.GatewayMAC, &dns,
-		&first, &last, &n.ScanCount, &n.DeviceCount, &n.Mode, &modeAt, &n.Authorized)
+		&first, &last, &n.ScanCount, &n.DeviceCount, &n.Mode, &modeAt, &n.Authorized,
+		&n.PublicIP, &n.NAT, &publicAt)
+	if publicAt > 0 {
+		n.PublicIPAt = fromMS(publicAt)
+	}
 	n.DNS, n.FirstSeen, n.LastSeen = splitList(dns), fromMS(first), fromMS(last)
 	if modeAt > 0 {
 		n.ModeSetAt = fromMS(modeAt)
@@ -332,6 +349,28 @@ func (s *Store) DeleteNetwork(ctx context.Context, id int64) error {
 // the network and the user's decision about it.
 func (s *Store) DeleteDevices(ctx context.Context, networkID int64) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE network_id = ?`, networkID)
+	return err
+}
+
+// SetPublicIP records the router's public address and returns the one
+// recorded before ("" if none).
+func (s *Store) SetPublicIP(ctx context.Context, networkID int64, ip, nat string, at time.Time) (string, error) {
+	var old string
+	err := s.db.QueryRowContext(ctx, `SELECT public_ip FROM networks WHERE id = ?`, networkID).Scan(&old)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE networks SET public_ip = ?, nat = ?, public_ip_at = ? WHERE id = ?`,
+		ip, nat, ms(at), networkID)
+	return old, err
+}
+
+// ClearPublicIP forgets what was learned about a network's internet side.
+func (s *Store) ClearPublicIP(ctx context.Context, networkID int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE networks SET public_ip = '', nat = '', public_ip_at = 0 WHERE id = ?`, networkID)
 	return err
 }
 

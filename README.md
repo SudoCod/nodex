@@ -192,6 +192,10 @@ Nodex learns networks **slowly** and never floods them.
   after its own questions. For each device with a UPnP description, it downloads that small file
   from the device itself (no redirects, 64 KB limit, at the probe rate), at most once a day. It
   records announced names, models, manufacturers and service types, never serial numbers.
+- **Once per pass** (active networks only), if the router publishes a UPnP internet-gateway
+  description, it asks the router for its public address with one small UPnP request
+  (`GetExternalIPAddress`) sent to the router itself. This shows whether the network is behind
+  carrier-grade or double NAT, and a change of public address is recorded in the history.
 - **After each pass** (active networks only) it asks each device it knows for its NetBIOS name,
   the computer name Windows PCs, Samba servers and many NAS boxes answer to: one small UDP packet
   to port 137 of the device (like `nbtstat -A`), one device at a time at the probe rate, and at
@@ -237,7 +241,7 @@ Set `NODEX_URL` to point the dev server at an agent elsewhere.
 
 | Method & path                        | Description                         |
 |--------------------------------------|-------------------------------------|
-| `GET /api/status`                    | Current connection and scan state   |
+| `GET /api/status`                    | Current connection, scan state and path to the internet (`upstream`) |
 | `GET /api/graph`                     | All networks with classified devices |
 | `GET /api/activity`                  | Recent activity-console lines (`?after=ID`) |
 | `GET /api/networks`                  | All known networks                  |
@@ -282,6 +286,11 @@ version works without elevated privileges.
 
 - [x] mDNS / Bonjour and SSDP / UPnP: devices' own names, models and services
 - [x] NetBIOS names (Windows PCs, Samba servers, NAS boxes)
+- [x] Internet side, part 1: DNS servers, VPN / Tailscale / virtual interfaces, the router's
+  public address and NAT type
+- [ ] Internet side, part 2: remote hosts this computer talks to (from the OS connection table, opt-in)
+- [ ] Internet side, part 3: the path to the internet (traceroute to the provider)
+- [ ] Internet side, part 4: who owns each public address (offline ASN database)
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
 - [ ] Access token for exposing the dashboard to other machines

@@ -185,3 +185,31 @@ func TestAnnouncedDetailsAreKept(t *testing.T) {
 		t.Fatalf("list: %+v", devs)
 	}
 }
+
+func TestPublicIP(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	n, _, err := s.UpsertNetwork(ctx, NetworkObservation{Fingerprint: "abc", Subnet: "192.168.1.0/24", GatewayIP: "192.168.1.1"}, time.UnixMilli(1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old, err := s.SetPublicIP(ctx, n.ID, "203.0.113.7", "", time.UnixMilli(2000)); err != nil || old != "" {
+		t.Fatalf("first: old %q, err %v", old, err)
+	}
+	if old, err := s.SetPublicIP(ctx, n.ID, "100.72.1.9", "carrier_nat", time.UnixMilli(3000)); err != nil || old != "203.0.113.7" {
+		t.Fatalf("second: old %q, err %v", old, err)
+	}
+	got, _ := s.GetNetwork(ctx, n.ID)
+	if got.PublicIP != "100.72.1.9" || got.NAT != "carrier_nat" || !got.PublicIPAt.Equal(time.UnixMilli(3000)) {
+		t.Errorf("got %+v", got)
+	}
+	if err := s.ClearPublicIP(ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetNetwork(ctx, n.ID); got.PublicIP != "" || got.NAT != "" || !got.PublicIPAt.IsZero() {
+		t.Errorf("not cleared: %+v", got)
+	}
+	if _, err := s.SetPublicIP(ctx, 999, "203.0.113.7", "", time.Now()); err != ErrNotFound {
+		t.Errorf("unknown network: %v", err)
+	}
+}
