@@ -87,3 +87,33 @@ export function remoteToNetwork(g: RemoteNetwork): Network {
 export function findRemoteHost(n: Network, deviceId: number): RemoteHostInfo | undefined {
   return n.remote?.hosts.find((h) => hostId(h.ip) === deviceId);
 }
+
+/** Id of the transit layer's pseudo-network (outside remoteNetworkId's range). */
+export const TRANSIT_ID = -1_500_000_000;
+
+/**
+ * Takes the routers no organisation could be identified for out of the
+ * "unidentified" group, for the transit layer. Unidentified servers stay.
+ */
+export function splitTransit(groups: RemoteNetwork[]): { platforms: RemoteNetwork[]; transit: RemoteNetwork | null } {
+  const platforms: RemoteNetwork[] = [];
+  let transit: RemoteNetwork | null = null;
+  for (const g of groups) {
+    if (g.owner) {
+      platforms.push(g);
+      continue;
+    }
+    const routers = g.hosts.filter(isRouter);
+    const others = g.hosts.filter((h) => !isRouter(h));
+    if (routers.length) transit = { key: "transit", company: "Unidentified routers", hosts: routers };
+    if (others.length) platforms.push({ ...g, hosts: others });
+  }
+  return { platforms, transit };
+}
+
+/** The transit layer as a network object (not drawn as a platform). */
+export function transitToNetwork(g: RemoteNetwork): Network {
+  const n = remoteToNetwork(g);
+  const id = TRANSIT_ID;
+  return { ...n, id, devices: n.devices.map((d) => ({ ...d, network_id: id, name: d.is_gateway ? d.name : d.name.replace(/^Router (between you and the internet|on the route \(hop \d+\))/, "Unidentified router") })), meta: "Routers on your routes whose owner isn't known" };
+}
