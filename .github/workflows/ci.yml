@@ -134,6 +134,6 @@ jobs:
     steps:
       # Compares dependency changes in the pull request against GitHub's
       # advisory database; no checkout needed.
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/dependency-review-action@v5
         with:
           fail-on-severity: high
