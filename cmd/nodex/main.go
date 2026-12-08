@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/SudoCod/nodex/internal/api"
+	"github.com/SudoCod/nodex/internal/discovery"
 	"github.com/SudoCod/nodex/internal/engine"
 	"github.com/SudoCod/nodex/internal/oui"
 	"github.com/SudoCod/nodex/internal/store"
@@ -39,8 +40,11 @@ func defaultDataDir() string {
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:7878", "address for the dashboard to listen on")
 	dataDir := flag.String("data", defaultDataDir(), "directory for the database and caches")
-	passive := flag.Bool("passive", false, "only listen; do not sweep the network")
-	interval := flag.Duration("interval", 2*time.Minute, "time between scans")
+	passive := flag.Bool("passive", false, "send no probes; only read what the OS already knows")
+	interval := flag.Duration("interval", engine.DefaultRefreshInterval, "how often to read the local ARP table (sends no packets)")
+	probeRate := flag.Float64("probe-rate", engine.DefaultProbeRate,
+		fmt.Sprintf("maximum probes per second while learning a network (capped at %g)", discovery.MaxProbeRate))
+	sweepEvery := flag.Duration("sweep-every", engine.DefaultSweepEvery, "time between background sweep passes")
 	verbose := flag.Bool("v", false, "verbose logging")
 	flag.Parse()
 
@@ -81,7 +85,12 @@ func run() error {
 		<-vendorsReady
 		eng.TriggerScan()
 	})
-	eng = engine.New(engine.Config{Passive: *passive, ScanInterval: *interval}, st, vendors, hub, log)
+	eng = engine.New(engine.Config{
+		Passive:         *passive,
+		RefreshInterval: *interval,
+		ProbeRate:       *probeRate,
+		SweepEvery:      *sweepEvery,
+	}, st, vendors, hub, log)
 	close(vendorsReady)
 
 	ln, err := net.Listen("tcp", *addr)
@@ -101,7 +110,9 @@ func run() error {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	log.Info("Nodex is running", "dashboard", "http://"+ln.Addr().String(), "data", *dataDir, "passive", *passive)
+	cfg := eng.Config()
+	log.Info("Nodex is running", "dashboard", "http://"+ln.Addr().String(), "data", *dataDir, "passive", cfg.Passive,
+		"probes_per_second", cfg.ProbeRate, "sweep_every", cfg.SweepEvery)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

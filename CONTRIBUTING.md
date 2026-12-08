@@ -43,7 +43,7 @@ Keep your fork's `main` in sync with `git fetch upstream && git checkout main &&
 ```sh
 go build -o nodex ./cmd/nodex
 ./nodex                    # dashboard on http://127.0.0.1:7878
-./nodex -passive -v        # no subnet sweep, verbose logs
+./nodex -passive -v        # sends no probes, verbose logs
 ./nodex -data /tmp/nodex   # throwaway database while testing
 ```
 
@@ -108,8 +108,15 @@ Then check:
 ### Discovery probes
 
 - Probes must be safe to run on networks you don't own: no exploitation, no brute forcing, no
-  floods. Keep active probing rate-limited.
+  floods.
+- **Learn slowly.** Anything that sends packets must go through the same pacing as the sweep
+  (`discovery.Trickle`) and respect `-probe-rate` and its hard cap (`discovery.MaxProbeRate`).
+  No bursts, no parallel fan-out to many hosts.
+- Cache what you learn and don't ask again until it's stale (see the hostname cache in
+  `internal/engine`).
 - Anything that sends packets must be skipped when the agent runs with `-passive`.
+- Describe the traffic a new probe adds in the PR (packets per host, how often), and update the
+  "Network impact" section of the README.
 - Prefer unprivileged methods. If a probe needs elevated rights, it must detect that and skip
   itself quietly.
 

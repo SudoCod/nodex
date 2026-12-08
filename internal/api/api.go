@@ -156,6 +156,9 @@ type DeviceView struct {
 	store.Device
 	classify.Result
 	TypeLabel string `json:"type_label"`
+	// Online is true if the device was seen within the engine's online
+	// window before the network's latest refresh.
+	Online bool `json:"online"`
 }
 
 // NetworkView is a network with its devices.
@@ -169,6 +172,7 @@ func (s *Server) devicesFor(r *http.Request, n store.Network) ([]DeviceView, err
 	if err != nil {
 		return nil, err
 	}
+	window := s.engine.OnlineWindow()
 	views := make([]DeviceView, len(devices))
 	for i, d := range devices {
 		c := classify.Classify(classify.Input{
@@ -179,7 +183,10 @@ func (s *Server) devicesFor(r *http.Request, n store.Network) ([]DeviceView, err
 			IsSelf:        d.IsSelf,
 			SelfOnWiFi:    n.SSID != "",
 		})
-		views[i] = DeviceView{Device: d, Result: c, TypeLabel: classify.Label(c.Type)}
+		views[i] = DeviceView{
+			Device: d, Result: c, TypeLabel: classify.Label(c.Type),
+			Online: n.LastSeen.Sub(d.LastSeen) <= window,
+		}
 	}
 	return views, nil
 }

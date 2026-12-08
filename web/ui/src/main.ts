@@ -1,6 +1,6 @@
 import "./style.css";
 import { api, displayName, isOnline, type Graph, type LiveMessage } from "./api";
-import { $, h } from "./dom";
+import { $, ago, h } from "./dom";
 import { devicePanel, internetPanel, networkPanel, type PanelActions } from "./panel";
 import { World, type Selection } from "./scene/world";
 import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
@@ -59,13 +59,19 @@ function renderConnection(): void {
     setConnection(s.last_error ? `Offline · ${s.last_error}` : "Looking for a network…", s.scanning ? "scanning" : "");
     return;
   }
+  const sw = s.sweep;
+  const learning = sw.active && sw.total > 0;
   const text = h("span", {},
     c.ssid ? "Wi-Fi " : "Wired ",
     h("b", {}, c.ssid || c.interface),
     ` · ${c.ip}`,
     s.passive ? " · passive" : "",
+    learning ? ` · learning ${Math.round((sw.done / sw.total) * 100)}%` : "",
   );
-  setConnection(text, s.scanning ? "scanning" : "live");
+  setConnection(text, s.scanning || learning ? "scanning" : "live");
+  $("#connection").title = learning
+    ? `Gently probing the network: ${sw.done}/${sw.total} addresses, at most ${sw.rate} per second`
+    : sw.last_pass && !sw.last_pass.startsWith("0001") ? `Last learned ${ago(sw.last_pass)}` : "";
 }
 
 // ------------------------------------------------------------ networks
@@ -285,6 +291,9 @@ function onLive(m: LiveMessage): void {
     case "network_joined":
     case "network_discovered":
       toast(m.detail ?? m.type);
+      break;
+    case "sweep_started":
+      toast("Learning this network slowly in the background");
       break;
     case "scan_error":
       toast(`Scan failed: ${m.detail}`, "error");

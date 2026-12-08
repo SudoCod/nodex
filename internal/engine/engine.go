@@ -1,5 +1,12 @@
 // Package engine runs Nodex's discovery loop: it watches for network
-// changes, scans the current network, and records what it learns.
+// changes, reads what the OS already knows about the network, and slowly
+// probes the subnet in the background to learn about quiet devices.
+//
+// Traffic budget: refreshes send nothing (they read the local ARP table);
+// the background sweep sends at most Config.ProbeRate small UDP packets
+// per second (hard-capped by discovery.MaxProbeRate), only to addresses the
+// OS doesn't already know, and runs a full pass only when joining a
+// network and then every Config.SweepEvery. Hostname lookups are cached.
 package engine
 
 import (
@@ -23,13 +30,39 @@ import (
 
 // Config controls the engine.
 type Config struct {
-	// Passive disables active probing (the subnet sweep). Nodex then
-	// only learns about devices the OS has already talked to.
+	// Passive disables the background sweep. Nodex then only learns about
+	// devices the OS has already talked to.
 	Passive bool
-	// ScanInterval is the time between full scans.
-	ScanInterval time.Duration
+	// RefreshInterval is how often the local ARP table is read. Refreshing
+	// sends no packets.
+	RefreshInterval time.Duration
 	// CheckInterval is how often to check whether the network changed.
 	CheckInterval time.Duration
+	// ProbeRate is the maximum number of sweep probes per second.
+	ProbeRate float64
+	// SweepEvery is the time between full sweep passes on the same network.
+	SweepEvery time.Duration
+	// HostnameTTL is how long a reverse-DNS result is reused.
+	HostnameTTL time.Duration
+}
+
+// Defaults.
+const (
+	DefaultRefreshInterval = time.Minute
+	DefaultProbeRate       = 2.0
+	DefaultSweepEvery      = 30 * time.Minute
+	DefaultHostnameTTL     = 6 * time.Hour
+)
+
+// SweepStatus describes the background sweep.
+type SweepStatus struct {
+	Active   bool      `json:"active"`
+	Done     int       `json:"done"`
+	Total    int       `json:"total"`
+	Probes   int       `json:"probes"` // packets sent in the current or last pass
+	Rate     float64   `json:"rate"`   // probes per second
+	LastPass time.Time `json:"last_pass"`
+	NextPass time.Time `json:"next_pass"`
 }
 
 // Status is a snapshot of the engine's state.
@@ -40,6 +73,12 @@ type Status struct {
 	Connection       *netinfo.Info `json:"connection"`
 	LastScan         time.Time     `json:"last_scan"`
 	LastError        string        `json:"last_error,omitempty"`
+	Sweep            SweepStatus   `json:"sweep"`
+}
+
+type hostname struct {
+	name string
+	at   time.Time
 }
 
 // Engine discovers networks and devices.
@@ -49,27 +88,46 @@ type Engine struct {
 	vendors *oui.DB
 	hub     *Hub
 	log     *slog.Logger
-	trigger chan struct{}
+	nudge   func(net.IP)
+
+	refresh   chan struct{}
+	sweepKick chan struct{}
 
 	mu     sync.Mutex
 	status Status
-	key    string // netinfo.Key of the last scanned network
+	key    string // netinfo.Key of the last refreshed network
+	info   *netinfo.Info
+
+	names map[string]hostname // reverse-DNS cache by IP; refresh goroutine only
 }
 
 // New creates an engine.
 func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logger) *Engine {
-	if cfg.ScanInterval <= 0 {
-		cfg.ScanInterval = 2 * time.Minute
+	if cfg.RefreshInterval <= 0 {
+		cfg.RefreshInterval = DefaultRefreshInterval
 	}
 	if cfg.CheckInterval <= 0 {
 		cfg.CheckInterval = 15 * time.Second
 	}
+	cfg.ProbeRate = discovery.ClampRate(cfg.ProbeRate)
+	if cfg.SweepEvery <= 0 {
+		cfg.SweepEvery = DefaultSweepEvery
+	}
+	if cfg.HostnameTTL <= 0 {
+		cfg.HostnameTTL = DefaultHostnameTTL
+	}
 	return &Engine{
 		cfg: cfg, store: st, vendors: vendors, hub: hub, log: log,
-		trigger: make(chan struct{}, 1),
-		status:  Status{Passive: cfg.Passive},
+		nudge:     discovery.Nudge,
+		refresh:   make(chan struct{}, 1),
+		sweepKick: make(chan struct{}, 1),
+		status:    Status{Passive: cfg.Passive, Sweep: SweepStatus{Rate: cfg.ProbeRate}},
+		names:     map[string]hostname{},
 	}
 }
+
+// Config returns the effective configuration.
+func (e *Engine) Config() Config { return e.cfg }
 
 // Status returns the current engine state.
 func (e *Engine) Status() Status {
@@ -78,37 +136,61 @@ func (e *Engine) Status() Status {
 	return e.status
 }
 
-// TriggerScan requests a scan as soon as possible.
+// OnlineWindow is how recently a device must have been seen to count as
+// online. Devices only show up between sweeps when they talk to this
+// machine, so the window covers a full sweep cycle.
+func (e *Engine) OnlineWindow() time.Duration {
+	if e.cfg.Passive {
+		return max(10*time.Minute, 3*e.cfg.RefreshInterval)
+	}
+	pass := time.Duration(254 / e.cfg.ProbeRate * float64(time.Second))
+	return e.cfg.SweepEvery + pass + 2*e.cfg.RefreshInterval
+}
+
+// TriggerScan refreshes now and starts a sweep pass if none is running.
+// The sweep is still rate-limited.
 func (e *Engine) TriggerScan() {
+	e.triggerRefresh()
 	select {
-	case e.trigger <- struct{}{}:
-	default: // a scan is already queued
+	case e.sweepKick <- struct{}{}:
+	default:
 	}
 }
 
-// Run scans immediately, then periodically and whenever the network
-// changes, until ctx is cancelled.
+func (e *Engine) triggerRefresh() {
+	select {
+	case e.refresh <- struct{}{}:
+	default: // a refresh is already queued
+	}
+}
+
+// Run refreshes immediately, then periodically and whenever the network
+// changes, until ctx is cancelled. Unless passive, it also runs the slow
+// background sweep.
 func (e *Engine) Run(ctx context.Context) {
-	scanTicker := time.NewTicker(e.cfg.ScanInterval)
-	defer scanTicker.Stop()
+	refreshTicker := time.NewTicker(e.cfg.RefreshInterval)
+	defer refreshTicker.Stop()
 	checkTicker := time.NewTicker(e.cfg.CheckInterval)
 	defer checkTicker.Stop()
 
-	e.scanAndReport(ctx)
+	e.refreshAndReport(ctx)
+	if !e.cfg.Passive {
+		go e.sweepLoop(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-e.trigger:
-		case <-scanTicker.C:
+		case <-e.refresh:
+		case <-refreshTicker.C:
 		case <-checkTicker.C:
 			if !e.networkChanged(ctx) {
 				continue
 			}
 			e.log.Info("network change detected")
 		}
-		e.scanAndReport(ctx)
-		scanTicker.Reset(e.cfg.ScanInterval)
+		e.refreshAndReport(ctx)
+		refreshTicker.Reset(e.cfg.RefreshInterval)
 	}
 }
 
@@ -122,7 +204,13 @@ func (e *Engine) networkChanged(ctx context.Context) bool {
 	return info.Key() != e.key
 }
 
-func (e *Engine) scanAndReport(ctx context.Context) {
+func (e *Engine) currentInfo() *netinfo.Info {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.info
+}
+
+func (e *Engine) refreshAndReport(ctx context.Context) {
 	e.mu.Lock()
 	e.status.Scanning = true
 	e.mu.Unlock()
@@ -139,34 +227,35 @@ func (e *Engine) scanAndReport(ctx context.Context) {
 		e.status.LastError = err.Error()
 		e.status.CurrentNetworkID = 0
 		e.key = ""
+		e.info = nil
 	} else {
 		e.status.LastError = ""
 		e.status.CurrentNetworkID = netID
 		e.key = info.Key()
+		e.info = info
 	}
 	e.mu.Unlock()
 
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			e.log.Warn("scan failed", "err", err)
+			e.log.Warn("refresh failed", "err", err)
 			e.hub.Publish(Message{Type: "scan_error", Detail: err.Error()})
 		}
 		return
 	}
-	e.log.Info("scan complete", "network", netID, "took", time.Since(start).Round(time.Millisecond))
+	e.log.Debug("refresh complete", "network", netID, "took", time.Since(start).Round(time.Millisecond))
 	e.hub.Publish(Message{Type: "scan_complete", NetworkID: netID})
 }
 
-// scan performs one full scan of the current network.
+// scan reads what the OS knows about the current network and records it.
+// It sends no packets, except a single one to the gateway if its MAC
+// address isn't known yet.
 func (e *Engine) scan(ctx context.Context) (int64, *netinfo.Info, error) {
 	info, err := netinfo.Detect(ctx)
 	if err != nil {
 		return 0, nil, err
 	}
 
-	if !e.cfg.Passive {
-		discovery.Sweep(ctx, info.CIDR, info.IP)
-	}
 	entries, err := e.neighbours(ctx, info)
 	if err != nil {
 		return 0, info, fmt.Errorf("read ARP table: %w", err)
@@ -176,7 +265,7 @@ func (e *Engine) scan(ctx context.Context) (int64, *netinfo.Info, error) {
 	// passive mode, talking to our own gateway is always fine.
 	gatewayMAC := findMAC(entries, info.Gateway)
 	if gatewayMAC == "" {
-		discovery.Nudge(info.Gateway)
+		e.nudge(info.Gateway)
 		select {
 		case <-ctx.Done():
 			return 0, info, ctx.Err()
@@ -227,7 +316,7 @@ func (e *Engine) scan(ctx context.Context) (int64, *netinfo.Info, error) {
 		})
 	}
 
-	names := discovery.ReverseDNS(ctx, ips)
+	names := e.hostnames(ctx, ips)
 	for _, o := range observations {
 		if o.Hostname == "" {
 			o.Hostname = names[o.IP]
@@ -268,6 +357,31 @@ func (e *Engine) neighbours(ctx context.Context, info *netinfo.Info) ([]arp.Entr
 		entries = append(entries, en)
 	}
 	return entries, nil
+}
+
+// hostnames returns reverse-DNS names, only querying IPs that aren't
+// cached or whose cached answer has expired.
+func (e *Engine) hostnames(ctx context.Context, ips []net.IP) map[string]string {
+	now := time.Now()
+	var stale []net.IP
+	for _, ip := range ips {
+		if h, ok := e.names[ip.String()]; !ok || now.Sub(h.at) > e.cfg.HostnameTTL {
+			stale = append(stale, ip)
+		}
+	}
+	if len(stale) > 0 {
+		found := discovery.ReverseDNS(ctx, stale)
+		if ctx.Err() == nil {
+			for _, ip := range stale {
+				e.names[ip.String()] = hostname{name: found[ip.String()], at: now}
+			}
+		}
+	}
+	names := make(map[string]string, len(ips))
+	for _, ip := range ips {
+		names[ip.String()] = e.names[ip.String()].name
+	}
+	return names
 }
 
 func (e *Engine) event(ctx context.Context, networkID int64, deviceID *int64, kind, detail string) {
