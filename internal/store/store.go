@@ -45,6 +45,10 @@ type Device struct {
 	IP            string    `json:"ip"`
 	Hostname      string    `json:"hostname"`
 	Vendor        string    `json:"vendor"`
+	Name          string    `json:"name"`         // friendly name the device announced
+	Model         string    `json:"model"`        // announced model
+	Manufacturer  string    `json:"manufacturer"` // announced manufacturer
+	Services      []string  `json:"services"`     // announced services, e.g. "_ipp._tcp", "upnp:MediaRenderer"
 	RandomizedMAC bool      `json:"randomized_mac"`
 	IsSelf        bool      `json:"is_self"`
 	IsGateway     bool      `json:"is_gateway"`
@@ -145,6 +149,12 @@ var migrations = []string{
 		value      TEXT NOT NULL,
 		updated_at INTEGER NOT NULL
 	);`,
+
+	// 3: what devices announce about themselves (mDNS, UPnP).
+	`ALTER TABLE devices ADD COLUMN name TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN model TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN manufacturer TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN services TEXT NOT NULL DEFAULT '';`,
 }
 
 func (s *Store) migrate() error {
@@ -357,6 +367,10 @@ type DeviceObservation struct {
 	IP            string
 	Hostname      string
 	Vendor        string
+	Name          string
+	Model         string
+	Manufacturer  string
+	Services      []string
 	RandomizedMAC bool
 	IsSelf        bool
 	IsGateway     bool
@@ -381,9 +395,11 @@ func (s *Store) UpsertDevice(ctx context.Context, networkID int64, o DeviceObser
 	case errors.Is(err, sql.ErrNoRows):
 		change.New = true
 		res, err := s.db.ExecContext(ctx, `
-			INSERT INTO devices (network_id, mac, ip, hostname, vendor, randomized_mac, is_self, is_gateway, first_seen, last_seen, seen_count)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-			networkID, o.MAC, o.IP, o.Hostname, o.Vendor, o.RandomizedMAC, o.IsSelf, o.IsGateway, ms(at), ms(at))
+			INSERT INTO devices (network_id, mac, ip, hostname, vendor, name, model, manufacturer, services,
+				randomized_mac, is_self, is_gateway, first_seen, last_seen, seen_count)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			networkID, o.MAC, o.IP, o.Hostname, o.Vendor, o.Name, o.Model, o.Manufacturer, strings.Join(o.Services, ","),
+			o.RandomizedMAC, o.IsSelf, o.IsGateway, ms(at), ms(at))
 		if err != nil {
 			return Device{}, change, err
 		}
@@ -396,14 +412,21 @@ func (s *Store) UpsertDevice(ctx context.Context, networkID int64, o DeviceObser
 		if oldIP != o.IP {
 			change.OldIP = oldIP
 		}
+		services := strings.Join(o.Services, ",")
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE devices SET ip = ?,
 				hostname = CASE WHEN ? <> '' THEN ? ELSE hostname END,
 				vendor   = CASE WHEN ? <> '' THEN ? ELSE vendor END,
+				name     = CASE WHEN ? <> '' THEN ? ELSE name END,
+				model    = CASE WHEN ? <> '' THEN ? ELSE model END,
+				manufacturer = CASE WHEN ? <> '' THEN ? ELSE manufacturer END,
+				services = CASE WHEN ? <> '' THEN ? ELSE services END,
 				randomized_mac = ?, is_self = ?, is_gateway = ?,
 				last_seen = ?, seen_count = seen_count + 1
 			WHERE id = ?`,
-			o.IP, o.Hostname, o.Hostname, o.Vendor, o.Vendor, o.RandomizedMAC, o.IsSelf, o.IsGateway, ms(at), id)
+			o.IP, o.Hostname, o.Hostname, o.Vendor, o.Vendor, o.Name, o.Name, o.Model, o.Model,
+			o.Manufacturer, o.Manufacturer, services, services,
+			o.RandomizedMAC, o.IsSelf, o.IsGateway, ms(at), id)
 		if err != nil {
 			return Device{}, change, err
 		}
@@ -412,14 +435,16 @@ func (s *Store) UpsertDevice(ctx context.Context, networkID int64, o DeviceObser
 	return d, change, err
 }
 
-const deviceCols = `id, network_id, mac, ip, hostname, vendor, randomized_mac, is_self, is_gateway, first_seen, last_seen, seen_count`
+const deviceCols = `id, network_id, mac, ip, hostname, vendor, name, model, manufacturer, services,
+	randomized_mac, is_self, is_gateway, first_seen, last_seen, seen_count`
 
 func scanDevice(r scanner) (Device, error) {
 	var d Device
 	var first, last int64
-	err := r.Scan(&d.ID, &d.NetworkID, &d.MAC, &d.IP, &d.Hostname, &d.Vendor, &d.RandomizedMAC, &d.IsSelf,
-		&d.IsGateway, &first, &last, &d.SeenCount)
-	d.FirstSeen, d.LastSeen = fromMS(first), fromMS(last)
+	var services string
+	err := r.Scan(&d.ID, &d.NetworkID, &d.MAC, &d.IP, &d.Hostname, &d.Vendor, &d.Name, &d.Model, &d.Manufacturer,
+		&services, &d.RandomizedMAC, &d.IsSelf, &d.IsGateway, &first, &last, &d.SeenCount)
+	d.FirstSeen, d.LastSeen, d.Services = fromMS(first), fromMS(last), splitList(services)
 	return d, err
 }
 

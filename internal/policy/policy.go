@@ -6,7 +6,7 @@ package policy
 // Privacy Notice (their text lives in web/ui/src/legal.ts). Changing the
 // documents in a way users must agree to again means bumping this value in
 // both places; users are then asked to accept again before Nodex resumes.
-const Version = "2026-12-08"
+const Version = "2026-12-08.2"
 
 // Network modes. A network starts as ModePending until the user decides.
 const (

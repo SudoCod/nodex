@@ -9,12 +9,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SudoCod/nodex/internal/mdns"
 	"github.com/SudoCod/nodex/internal/netinfo"
 	"github.com/SudoCod/nodex/internal/policy"
+	"github.com/SudoCod/nodex/internal/ssdp"
 )
 
+// testEngine returns an engine whose network operations are all fakes, so
+// tests never send anything on the real network.
 func testEngine(cfg Config) *Engine {
-	return New(cfg, nil, nil, NewHub(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e := New(cfg, nil, nil, NewHub(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.nudge = func(net.IP) { panic("test sent a real probe; set e.nudge") }
+	e.ask = announcers{
+		browse: func(context.Context, mdns.Options) (map[string]*mdns.Device, int, error) { return nil, 0, nil },
+		search: func(context.Context, ssdp.Options) (map[string]*ssdp.Response, int, error) { return nil, 0, nil },
+		describe: func(context.Context, string, net.IP) (*ssdp.Description, error) {
+			panic("test fetched a real description; set e.ask.describe")
+		},
+	}
+	return e
 }
 
 func TestSweepPassIsPaced(t *testing.T) {

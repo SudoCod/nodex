@@ -29,6 +29,8 @@ internal/
   netid/              network fingerprint (gateway MAC + subnet)
   arp/                reads the OS ARP table (Linux /proc, macOS/BSD `arp -an`, Windows `arp -a`)
   discovery/          Hosts(), Nudge(), Trickle() (rate-limited sweep), ReverseDNS()
+  mdns/               Browse(): ≤3 mDNS packets, answers read on the shared mDNS port for seconds
+  ssdp/               Search() (one M-SEARCH) and Describe() (safe fetch of a device's UPnP XML)
   engine/             refresh loop, background sweep (sweep.go), live event hub
   classify/           device type and connection guesses
   oui/                IEEE vendor database (downloaded monthly, cached)
@@ -91,6 +93,13 @@ Nodex learns slowly. It must never flood a network.
 - All active probing **MUST** go through `discovery.Trickle`, which sends one packet at a time
   at `-probe-rate` (default 2/s), hard-capped by `discovery.MaxProbeRate` (10/s). Never raise
   the cap, add goroutine fan-out to many hosts, or send bursts.
+- Discovery that asks devices about themselves (mDNS, SSDP) runs once per sweep pass, only on
+  active networks. The mDNS client may join the mDNS group only for the few seconds of its own
+  browse (as the OS's Bonjour service does) and reads only mDNS responses; SSDP uses an ephemeral
+  port. Never capture other traffic (no promiscuous mode, no packet capture, no long-lived
+  multicast listeners) without a design discussion. Engine code reaches the network through the
+  injectable `e.nudge` and `e.ask` functions; tests must replace them (see `testEngine`).
+- Never record serial numbers or other unique hardware identifiers beyond the MAC address.
 - Skip hosts already in the OS ARP table. Cache results (see the hostname cache in
   `internal/engine`) and don't ask again until they're stale.
 - Refreshes (`-interval`) **MUST NOT** send packets; they only read local OS state.
@@ -118,7 +127,8 @@ Nodex learns slowly. It must never flood a network.
 
 - The agreement text is in `web/ui/src/legal.ts`. If you change what users agree to (beyond
   typo fixes), bump `POLICY_VERSION` there **and** `policy.Version` in
-  `internal/policy/policy.go` to the same value (use the date, `YYYY-MM-DD`). Users are then
+  `internal/policy/policy.go` to the same value (the date, `YYYY-MM-DD`, with `.N` appended for
+  a second change on the same day, e.g. `2026-12-08.2`). Users are then
   asked to accept again.
 - Keep the texts plain, accurate about what the code does, and free of legal advice. Don't
   claim specific laws apply or don't apply to the user.

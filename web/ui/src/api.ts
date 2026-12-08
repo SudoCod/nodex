@@ -13,6 +13,11 @@ export interface Device {
   ip: string;
   hostname: string;
   vendor: string;
+  /** What the device announced about itself (mDNS / UPnP). */
+  name: string;
+  model: string;
+  manufacturer: string;
+  services: string[];
   randomized_mac: boolean;
   is_self: boolean;
   is_gateway: boolean;
@@ -151,12 +156,56 @@ export function isOnline(d: Device, _n?: Network): boolean {
   return d.online;
 }
 
+const serviceLabels: Record<string, string> = {
+  "_airplay._tcp": "AirPlay",
+  "_raop._tcp": "AirPlay audio",
+  "_googlecast._tcp": "Google Cast",
+  "_ipp._tcp": "Printing (IPP)",
+  "_ipps._tcp": "Printing (IPP over TLS)",
+  "_printer._tcp": "Printing (LPD)",
+  "_pdl-datastream._tcp": "Printing (raw)",
+  "_scanner._tcp": "Scanning",
+  "_uscan._tcp": "Scanning",
+  "_hap._tcp": "HomeKit",
+  "_matter._tcp": "Matter",
+  "_matterc._udp": "Matter (setup)",
+  "_spotify-connect._tcp": "Spotify Connect",
+  "_sonos._tcp": "Sonos",
+  "_smb._tcp": "File sharing (SMB)",
+  "_afpovertcp._tcp": "File sharing (AFP)",
+  "_adisk._tcp": "Time Machine",
+  "_ssh._tcp": "SSH",
+  "_sftp-ssh._tcp": "SFTP",
+  "_rfb._tcp": "Screen sharing",
+  "_http._tcp": "Web page",
+  "_https._tcp": "Web page (HTTPS)",
+  "_companion-link._tcp": "Apple Continuity",
+  "_device-info._tcp": "Device info",
+  "_workstation._tcp": "Workstation",
+  "_rtsp._tcp": "Video stream",
+  "_androidtvremote2._tcp": "Android TV remote",
+  "_amzn-wplay._tcp": "Fire TV",
+  "upnp:MediaRenderer": "Media player (UPnP)",
+  "upnp:MediaServer": "Media server (UPnP)",
+  "upnp:InternetGatewayDevice": "Internet gateway (UPnP)",
+  "upnp:WLANAccessPointDevice": "Wi-Fi access point (UPnP)",
+  "upnp:Printer": "Printer (UPnP)",
+};
+
+/** A readable name for an announced service. */
+export function serviceLabel(s: string): string {
+  if (serviceLabels[s]) return serviceLabels[s];
+  if (s.startsWith("upnp:")) return `${s.slice(5)} (UPnP)`;
+  return s.replace(/^_/, "").replace(/\._(tcp|udp)$/, "");
+}
+
 export function isSet(iso: string | undefined): boolean {
   return !!iso && !iso.startsWith("0001");
 }
 
 export function displayName(d: Device): string {
   if (d.is_self && d.hostname) return d.hostname;
+  if (d.name) return d.name;
   if (d.hostname) return d.hostname.replace(/\.(lan|local|home|localdomain)$/i, "");
   if (d.is_gateway) return "Gateway";
   if (d.vendor) return d.vendor.replace(/,?\s+(inc\.?|corporation|corp\.?|co\.?,? ?ltd\.?|ltd\.?|llc|gmbh)$/i, "");

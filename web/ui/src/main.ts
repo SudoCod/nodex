@@ -277,7 +277,7 @@ function matches(): { label: string; meta: string; color: number; sel: Selection
       out.push({ label: n.name, meta: `Network · ${n.subnet}`, color: colors.uplink, sel: { kind: "network", networkId: n.id } });
     }
     for (const d of n.devices) {
-      const hay = [displayName(d), d.ip, d.mac, d.vendor, d.hostname, d.type_label].join(" ").toLowerCase();
+      const hay = [displayName(d), d.ip, d.mac, d.vendor, d.hostname, d.type_label, d.model, d.manufacturer].join(" ").toLowerCase();
       if (hay.includes(q)) {
         out.push({
           label: displayName(d),

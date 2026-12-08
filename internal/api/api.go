@@ -184,6 +184,9 @@ func (s *Server) devicesFor(r *http.Request, n store.Network) ([]DeviceView, err
 		c := classify.Classify(classify.Input{
 			Vendor:        d.Vendor,
 			Hostname:      d.Hostname,
+			Name:          d.Name,
+			Model:         d.Model,
+			Services:      d.Services,
 			RandomizedMAC: d.RandomizedMAC,
 			IsGateway:     d.IsGateway,
 			IsSelf:        d.IsSelf,
