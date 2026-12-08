@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/SudoCod/nodex/internal/engine"
+	"github.com/SudoCod/nodex/internal/policy"
 	"github.com/SudoCod/nodex/internal/store"
 )
 
@@ -112,5 +115,97 @@ func TestGraph(t *testing.T) {
 	}
 	if self.Type != "laptop" || self.Connection != "wifi" {
 		t.Errorf("self: %+v", self)
+	}
+}
+
+func send(s *Server, method, url, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, url, strings.NewReader(body))
+	req.Host = "localhost"
+	req.Header.Set("X-Nodex", "1")
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestConsentFlow(t *testing.T) {
+	s := newServer(t)
+
+	if rec := send(s, "GET", "/api/consent", ""); !strings.Contains(rec.Body.String(), `"accepted":false`) {
+		t.Fatalf("fresh install should not be accepted: %s", rec.Body.String())
+	}
+	if rec := send(s, "POST", "/api/consent", `{"version":"`+policy.Version+`","terms":true,"authorized_use":false,"privacy":true}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("partial acceptance: got %d", rec.Code)
+	}
+	if rec := send(s, "POST", "/api/consent", `{"version":"old","terms":true,"authorized_use":true,"privacy":true}`); rec.Code != http.StatusConflict {
+		t.Errorf("stale version: got %d", rec.Code)
+	}
+	rec := send(s, "POST", "/api/consent", `{"version":"`+policy.Version+`","terms":true,"authorized_use":true,"privacy":true}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"accepted":true`) || !s.engine.Status().AgreementAccepted {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = send(s, "DELETE", "/api/consent", "")
+	if !strings.Contains(rec.Body.String(), `"accepted":false`) || s.engine.Status().AgreementAccepted {
+		t.Fatalf("withdraw: %s", rec.Body.String())
+	}
+}
+
+func TestSetMode(t *testing.T) {
+	s := newServer(t)
+	ctx := t.Context()
+	n, _, _ := s.store.UpsertNetwork(ctx, store.NetworkObservation{Fingerprint: "f", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	_, _, _ = s.store.UpsertDevice(ctx, n.ID, store.DeviceObservation{MAC: "00:11:22:33:44:55", IP: "10.0.0.2"}, time.Now())
+	url := "/api/networks/" + strconv.FormatInt(n.ID, 10) + "/mode"
+
+	if rec := send(s, "PUT", url, `{"mode":"passive"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("before agreement: got %d", rec.Code)
+	}
+	s.engine.SetAgreement(true)
+
+	if rec := send(s, "PUT", url, `{"mode":"active"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("active without authorization: got %d", rec.Code)
+	}
+	if rec := send(s, "PUT", url, `{"mode":"loud"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid mode: got %d", rec.Code)
+	}
+	if rec := send(s, "PUT", url, `{"mode":"active","authorized":true}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"authorized":true`) {
+		t.Errorf("active: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(s, "PUT", url, `{"mode":"passive","authorized":true}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"authorized":false`) {
+		t.Errorf("passive should clear authorization: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(s, "PUT", url, `{"mode":"ignored"}`); rec.Code != http.StatusOK {
+		t.Errorf("ignored: %d", rec.Code)
+	}
+	if devs, _ := s.store.ListDevices(ctx, n.ID); len(devs) != 0 {
+		t.Errorf("not monitored should delete stored devices, %d left", len(devs))
+	}
+	if events, _ := s.store.ListEvents(ctx, n.ID, 10); len(events) != 3 {
+		t.Errorf("each mode change should be recorded, got %d events", len(events))
+	}
+
+	if rec := send(s, "DELETE", "/api/networks/"+strconv.FormatInt(n.ID, 10), ""); rec.Code != http.StatusNoContent {
+		t.Errorf("forget: %d", rec.Code)
+	}
+	if _, err := s.store.GetNetwork(ctx, n.ID); err != store.ErrNotFound {
+		t.Errorf("network should be gone, got %v", err)
+	}
+}
+
+func TestForcedPassiveRefusesActive(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	hub := engine.NewHub()
+	eng := engine.New(engine.Config{Passive: true}, st, nil, hub, log)
+	s := New(st, eng, hub, fstest.MapFS{}, true, log)
+	eng.SetAgreement(true)
+	n, _, _ := st.UpsertNetwork(t.Context(), store.NetworkObservation{Fingerprint: "f", Subnet: "x", GatewayIP: "y"}, time.Now())
+	rec := send(s, "PUT", "/api/networks/"+strconv.FormatInt(n.ID, 10)+"/mode", `{"mode":"active","authorized":true}`)
+	if rec.Code != http.StatusConflict {
+		t.Errorf("got %d, want 409", rec.Code)
 	}
 }

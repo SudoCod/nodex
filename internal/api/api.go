@@ -14,6 +14,7 @@ import (
 
 	"github.com/SudoCod/nodex/internal/classify"
 	"github.com/SudoCod/nodex/internal/engine"
+	"github.com/SudoCod/nodex/internal/policy"
 	"github.com/SudoCod/nodex/internal/store"
 )
 
@@ -38,6 +39,11 @@ func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbac
 	s.mux.HandleFunc("GET /api/networks", s.listNetworks)
 	s.mux.HandleFunc("GET /api/networks/{id}", s.getNetwork)
 	s.mux.HandleFunc("PATCH /api/networks/{id}", s.renameNetwork)
+	s.mux.HandleFunc("DELETE /api/networks/{id}", s.forgetNetwork)
+	s.mux.HandleFunc("PUT /api/networks/{id}/mode", s.setMode)
+	s.mux.HandleFunc("GET /api/consent", s.getConsent)
+	s.mux.HandleFunc("POST /api/consent", s.acceptConsent)
+	s.mux.HandleFunc("DELETE /api/consent", s.withdrawConsent)
 	s.mux.HandleFunc("GET /api/networks/{id}/devices", s.listDevices)
 	s.mux.HandleFunc("GET /api/networks/{id}/events", s.listEvents)
 	s.mux.HandleFunc("POST /api/scan", s.scan)
@@ -290,4 +296,159 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		flusher.Flush()
 	}
+}
+
+// ---------------------------------------------------------------- consent
+
+type consentView struct {
+	// Version is the agreement version the user must accept.
+	Version string `json:"version"`
+	// Accepted is true if the user accepted exactly this version.
+	Accepted        bool      `json:"accepted"`
+	AcceptedVersion string    `json:"accepted_version,omitempty"`
+	AcceptedAt      time.Time `json:"accepted_at,omitzero"`
+	// ForcedPassive is true when the agent was started with -passive.
+	ForcedPassive bool `json:"forced_passive"`
+}
+
+func (s *Server) consent(r *http.Request) (consentView, error) {
+	v := consentView{Version: policy.Version, ForcedPassive: s.engine.Config().Passive}
+	accepted, at, err := s.store.Setting(r.Context(), engine.AgreementKey)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return v, err
+	default:
+		v.AcceptedVersion, v.AcceptedAt = accepted, at
+		v.Accepted = accepted == policy.Version
+	}
+	return v, nil
+}
+
+func (s *Server) getConsent(w http.ResponseWriter, r *http.Request) {
+	v, err := s.consent(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, v)
+}
+
+func (s *Server) acceptConsent(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Version       string `json:"version"`
+		Terms         bool   `json:"terms"`
+		AuthorizedUse bool   `json:"authorized_use"`
+		Privacy       bool   `json:"privacy"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	if body.Version != policy.Version {
+		http.Error(w, "the agreement has changed; reload and read the current version", http.StatusConflict)
+		return
+	}
+	if !body.Terms || !body.AuthorizedUse || !body.Privacy {
+		http.Error(w, "every statement must be accepted", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.SetSetting(r.Context(), engine.AgreementKey, policy.Version, time.Now()); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("agreement accepted", "version", policy.Version)
+	s.engine.SetAgreement(true)
+	s.getConsent(w, r)
+}
+
+func (s *Server) withdrawConsent(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteSetting(r.Context(), engine.AgreementKey); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("agreement withdrawn; discovery stopped")
+	s.engine.SetAgreement(false)
+	s.getConsent(w, r)
+}
+
+// ------------------------------------------------------------ network mode
+
+var modeDescriptions = map[string]string{
+	policy.ModeActive:  "active discovery (owner or permission confirmed)",
+	policy.ModePassive: "passive mode (no probes)",
+	policy.ModeIgnored: "not monitored",
+}
+
+func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Mode       string `json:"mode"`
+		Authorized bool   `json:"authorized"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	if !s.engine.Status().AgreementAccepted {
+		http.Error(w, "accept the agreement first", http.StatusForbidden)
+		return
+	}
+	if !policy.ValidMode(body.Mode) {
+		http.Error(w, "mode must be active, passive or ignored", http.StatusBadRequest)
+		return
+	}
+	if body.Mode == policy.ModeActive {
+		if s.engine.Config().Passive {
+			http.Error(w, "the agent was started with -passive; restart it without -passive to allow active discovery", http.StatusConflict)
+			return
+		}
+		if !body.Authorized {
+			http.Error(w, "active discovery requires confirming you own the network or have the owner's permission", http.StatusBadRequest)
+			return
+		}
+	}
+	ctx := r.Context()
+	if _, err := s.store.GetNetwork(ctx, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	now := time.Now()
+	if err := s.store.SetNetworkMode(ctx, id, body.Mode, body.Mode == policy.ModeActive && body.Authorized, now); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if body.Mode == policy.ModeIgnored {
+		// "Not monitored" means Nodex keeps nothing about this network's devices.
+		if err := s.store.DeleteDevices(ctx, id); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	detail := "Set to " + modeDescriptions[body.Mode]
+	if _, err := s.store.AddEvent(ctx, store.Event{NetworkID: id, Kind: "mode_changed", Detail: detail, At: now}); err != nil {
+		s.log.Warn("could not record mode change", "err", err)
+	}
+	s.log.Info("network mode changed", "network", id, "mode", body.Mode)
+	s.hub.Publish(engine.Message{Type: "mode_changed", NetworkID: id, Detail: detail})
+	s.engine.SetNetworkMode(id, body.Mode)
+	s.getNetwork(w, r)
+}
+
+func (s *Server) forgetNetwork(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.store.DeleteNetwork(r.Context(), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("network forgotten", "network", id)
+	s.engine.SetNetworkMode(id, policy.ModePending)
+	s.hub.Publish(engine.Message{Type: "network_forgotten", NetworkID: id})
+	w.WriteHeader(http.StatusNoContent)
 }

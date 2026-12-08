@@ -40,7 +40,22 @@ export interface Network {
   last_seen: string;
   scan_count: number;
   device_count: number;
+  /** "" = waiting for the user's decision. */
+  mode: NetworkMode;
+  mode_set_at: string;
+  /** The user confirmed they own the network or have permission to scan it. */
+  authorized: boolean;
   devices: Device[];
+}
+
+export type NetworkMode = "" | "active" | "passive" | "ignored";
+
+export interface Consent {
+  version: string;
+  accepted: boolean;
+  accepted_version?: string;
+  accepted_at?: string;
+  forced_passive: boolean;
 }
 
 export interface Connectivity {
@@ -63,7 +78,10 @@ export interface SweepStatus {
 }
 
 export interface Status {
+  /** The agent was started with -passive. */
   passive: boolean;
+  agreement_accepted: boolean;
+  current_mode: NetworkMode;
   sweep: SweepStatus;
   scanning: boolean;
   current_network_id: number;
@@ -108,6 +126,16 @@ export const api = {
   events: (networkId: number, limit = 30) =>
     request<NodexEvent[]>(`/api/networks/${networkId}/events?limit=${limit}`),
   scan: () => request<void>("/api/scan", { method: "POST" }),
+  consent: () => request<Consent>("/api/consent"),
+  accept: (version: string) =>
+    request<Consent>("/api/consent", {
+      method: "POST",
+      body: JSON.stringify({ version, terms: true, authorized_use: true, privacy: true }),
+    }),
+  withdraw: () => request<Consent>("/api/consent", { method: "DELETE" }),
+  setMode: (networkId: number, mode: Exclude<NetworkMode, "">, authorized: boolean) =>
+    request<Network>(`/api/networks/${networkId}/mode`, { method: "PUT", body: JSON.stringify({ mode, authorized }) }),
+  forget: (networkId: number) => request<void>(`/api/networks/${networkId}`, { method: "DELETE" }),
   rename: (networkId: number, name: string) =>
     request<Network>(`/api/networks/${networkId}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   stream: (onMessage: (m: LiveMessage) => void, onOpen: () => void) => {

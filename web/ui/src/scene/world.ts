@@ -191,10 +191,14 @@ export class World {
     this.hitTargets = [this.globe.hit, ...[...this.clusters.values()].flatMap((c) => c.hitTargets())];
     this.applySelection();
 
+    // Fly to the current network the first time there is one to show
+    // (on a fresh install that's only after the user has agreed and chosen).
     if (!this.loaded) {
-      this.loaded = true;
       const target = this.clusters.get(currentId) ?? [...this.clusters.values()][0];
-      if (target) setTimeout(() => this.focusNetwork(target.id), 500);
+      if (target) {
+        this.loaded = true;
+        setTimeout(() => this.focusNetwork(target.id), 500);
+      }
     }
   }
 

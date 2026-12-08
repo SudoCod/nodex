@@ -145,7 +145,11 @@ export class Cluster {
     name.textContent = network.name;
     const meta = document.createElement("div");
     meta.className = "net-meta";
-    meta.textContent = `${network.subnet} · ${online}/${network.devices.length} online`;
+    meta.textContent = network.mode === ""
+      ? `${network.subnet} · waiting for your decision`
+      : network.mode === "ignored"
+        ? `${network.subnet} · not monitored`
+        : `${network.subnet} · ${online}/${network.devices.length} online${network.mode === "passive" ? " · passive" : ""}`;
     this.labelEl.append(name, meta);
     this.labelEl.classList.toggle("current", current);
   }

@@ -21,6 +21,11 @@ go build -o nodex ./cmd/nodex
 
 Open **http://127.0.0.1:7878**. No root or admin rights are needed.
 
+On first start Nodex asks you to accept its Terms of Use, Acceptable Use Policy and Privacy
+Notice, and every time you join a new network it asks what it may do there (see
+[Consent and discovery modes](#consent-and-discovery-modes)). Until you answer, it records nothing
+and sends nothing.
+
 ---
 
 ## Features
@@ -137,23 +142,49 @@ downloads the IEEE vendor database (about 4 MB) into the data directory.
 | `-sweep-every` | `30m`                    | Time between background sweep passes                     |
 | `-v`           | `false`                  | Verbose logging                                          |
 
+### Consent and discovery modes
+
+Nodex never decides on its own to scan a network.
+
+1. **Agreement.** On first start the dashboard shows the Terms of Use, Acceptable Use Policy,
+   Privacy Notice and a description of the traffic Nodex sends. Nodex is idle until you accept.
+   The agreement is versioned: if it changes, Nodex pauses and asks again. You can reread it or
+   withdraw it at any time from **Legal & privacy** at the bottom of the screen; withdrawing stops
+   all discovery immediately.
+2. **A decision for every network.** When you join a network Nodex hasn't seen, it records only
+   the network's identity and asks what it may do there:
+
+   | Mode | What Nodex does | Use it on |
+   |------|-----------------|-----------|
+   | **Learn actively** | Reads this computer's network tables and slowly probes quiet addresses (see below). Requires you to confirm you own the network or have the owner's permission. | Your own networks, or ones you're authorised to scan |
+   | **Passive only** | Reads this computer's network tables. **Sends nothing.** Finds fewer devices. | Networks you don't control: work, school, hotels, public Wi-Fi |
+   | **Don't monitor** | Records nothing about the network's devices, and deletes any it had. | Anywhere you'd rather Nodex keep nothing |
+
+   The mode button in the top bar shows the current network's mode and changes it. Every
+   decision is recorded with a timestamp in the network's activity log. **Forget network**
+   deletes everything about a network.
+3. **`-passive`** starts the agent in passive mode for every network; active mode can't be
+   chosen in the dashboard until you restart without it.
+
+These rules are enforced by the agent, not just the dashboard: the API refuses active mode
+without the authorisation confirmation, and the sweep checks permission before every packet.
+
 ### Network impact
 
 Nodex learns networks **slowly** and never floods them.
 
 - **Every minute** it reads this computer's own ARP table. This sends nothing.
-- **In the background** it sends one tiny UDP packet at a time to addresses it hasn't heard from,
+- **Only on networks you set to active**, in the background it sends one tiny UDP packet at a time to addresses it hasn't heard from,
   at most `-probe-rate` per second (2 by default, never more than 10). Each packet makes the OS
   send a single ARP request. Hosts the OS already knows are skipped.
 - A full pass runs **when you join a network** and then every **30 minutes**. On a /24 that's
   about 250 small packets spread over ~2 minutes, then silence until the next pass.
 - **Hostnames** are looked up once per device, at most two queries at a time, and cached for
   6 hours.
-- The gateway gets one packet if its MAC address isn't known yet.
 - **Scan** in the dashboard reads the ARP table now and starts a pass if none is running. It's
   rate-limited like everything else.
 
-Use `-passive` on networks you don't control: Nodex then sends no probes at all.
+On networks in passive mode, or with `-passive`, Nodex sends no probes at all.
 
 Build for another OS with `GOOS`/`GOARCH`, for example
 `GOOS=windows GOARCH=amd64 go build -o nodex.exe ./cmd/nodex`.
@@ -183,6 +214,11 @@ Set `NODEX_URL` to point the dev server at an agent elsewhere.
 | `GET /api/networks`                  | All known networks                  |
 | `GET /api/networks/{id}`             | One network                         |
 | `PATCH /api/networks/{id}`           | Rename: `{"name": "..."}`           |
+| `PUT /api/networks/{id}/mode`        | Set mode: `{"mode": "active"\|"passive"\|"ignored", "authorized": true}` |
+| `DELETE /api/networks/{id}`          | Forget a network and all its data   |
+| `GET /api/consent`                   | Agreement version and whether it's accepted |
+| `POST /api/consent`                  | Accept: `{"version", "terms", "authorized_use", "privacy"}` |
+| `DELETE /api/consent`                | Withdraw the agreement (stops discovery) |
 | `GET /api/networks/{id}/devices`     | Devices on a network                |
 | `GET /api/networks/{id}/events`      | Change history (`?limit=`)          |
 | `POST /api/scan`                     | Start a scan now                    |
@@ -211,6 +247,7 @@ version works without elevated privileges.
 - [x] History: first seen, last seen, change events per network
 - [x] 3D dashboard with live updates
 - [x] Passive mode
+- [x] Agreement on first start and a per-network permission decision
 
 **Next**
 
@@ -223,6 +260,10 @@ version works without elevated privileges.
 - [ ] Release binaries for each platform
 
 ## Security and responsible use
+
+> **Legal notice.** Only scan networks you own or have explicit permission to scan. Unauthorised
+> scanning may be illegal where you are. Nodex is provided "as is" under the Apache License 2.0;
+> you're responsible for using it lawfully. Nothing in Nodex is legal advice.
 
 - The dashboard binds to `127.0.0.1` by default and rejects requests whose `Host` isn't a loopback
   name, which blocks DNS-rebinding attacks.
