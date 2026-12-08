@@ -1,0 +1,137 @@
+# Contributing to Nodex
+
+Thanks for helping build Nodex. This guide covers what you need installed, how the code is laid
+out, and what a pull request needs before it can be merged.
+
+## Requirements
+
+| Tool    | Version | Needed for                                     |
+|---------|---------|------------------------------------------------|
+| Go      | 1.26+   | Building and testing the agent                 |
+| Node.js | 20+     | Only if you change the dashboard (`web/ui`)    |
+| Git     | any     | —                                              |
+
+Optional, for testing discovery features:
+
+- **Linux:** `nmcli`, `iw` or `iwgetid` (Wi-Fi name detection)
+- **Windows:** [Npcap](https://npcap.com/) for future packet-capture probes
+
+## Workflow
+
+All changes go through pull requests from forks. Nobody pushes to `SudoCod/nodex` directly.
+
+```sh
+# one-time setup
+gh repo fork SudoCod/nodex --clone
+cd nodex
+git remote -v        # origin = your fork, upstream = SudoCod/nodex
+
+# for each change
+git fetch upstream
+git checkout -b feature/short-description upstream/main
+# ...work, commit...
+git push -u origin feature/short-description
+gh pr create --repo SudoCod/nodex --base main
+```
+
+Branch names: `feature/…`, `fix/…`, `docs/…` or `refactor/…`.
+
+Keep your fork's `main` in sync with `git fetch upstream && git checkout main && git merge --ff-only upstream/main`.
+
+## Building and running
+
+```sh
+go build -o nodex ./cmd/nodex
+./nodex                    # dashboard on http://127.0.0.1:7878
+./nodex -passive -v        # no subnet sweep, verbose logs
+./nodex -data /tmp/nodex   # throwaway database while testing
+```
+
+### Dashboard
+
+The dashboard source is in `web/ui` (TypeScript + Three.js, built with Vite). The build output in
+`web/dist` is **committed**, so the Go binary can embed it without Node.js.
+
+```sh
+cd web/ui
+npm ci
+npm run dev        # hot reload on http://localhost:5173, proxies /api to 127.0.0.1:7878
+npm run build      # type-checks, then writes ../dist
+```
+
+If you change anything in `web/ui`, run `npm run build` and commit the updated `web/dist` in the
+same pull request. CI fails if `web/dist` doesn't match the source.
+
+## Before opening a pull request
+
+Run these and make sure they pass:
+
+```sh
+gofmt -l .                 # must print nothing
+go vet ./...
+go test ./...
+(cd web/ui && npm run build)   # only if you touched web/ui
+```
+
+Then check:
+
+- [ ] New behaviour has tests. Parsers and classifiers need table-driven tests with real
+      sample output (anonymise MAC addresses, SSIDs and hostnames).
+- [ ] It still builds for other platforms:
+      `GOOS=windows go build ./... && GOOS=darwin go build ./...`
+- [ ] Anything OS-specific has a fallback, so the agent never fails on other systems.
+- [ ] No new feature needs root/admin to work. Privileged probes must be optional.
+- [ ] The README is updated if flags, API endpoints or behaviour changed.
+
+## Code guidelines
+
+### Go
+
+- Standard library first. Each new dependency needs a reason in the PR description, and must not
+  need cgo (Nodex ships as one static binary).
+- Code lives under `internal/`. One package per responsibility (see the project layout in the
+  README).
+- Pass a `context.Context` to anything that does I/O or runs external commands, and always set
+  timeouts.
+- Database changes go in a **new** migration appended to `migrations` in `internal/store`. Never
+  edit a migration that has already been merged.
+- Log with `log/slog`.
+
+### Dashboard
+
+- No framework: plain TypeScript modules. 3D code lives in `web/ui/src/scene`.
+- Never put network data into `innerHTML`. Use the `h()` helper in `src/dom.ts`, which only sets
+  text. Hostnames and SSIDs come from the network and can contain anything.
+- Dispose geometries and materials you create when objects are removed.
+- Requests that change state must send the `X-Nodex` header (`api.ts` does this for you).
+
+### Discovery probes
+
+- Probes must be safe to run on networks you don't own: no exploitation, no brute forcing, no
+  floods. Keep active probing rate-limited.
+- Anything that sends packets must be skipped when the agent runs with `-passive`.
+- Prefer unprivileged methods. If a probe needs elevated rights, it must detect that and skip
+  itself quietly.
+
+## Commit messages
+
+- Use the imperative mood in the summary ("Add mDNS probe", not "Added mDNS probe").
+- Keep the summary under 72 characters, leave a blank line, then explain *why* in the body.
+- One logical change per commit.
+
+## Privacy and test data
+
+Never commit real network data: databases, logs, screenshots or command output from networks
+that aren't yours, or that show MAC addresses, hostnames, SSIDs or IP addresses of real devices.
+Replace them with documentation values such as `a0:b1:c2:d3:e4:f5`, `192.168.1.0/24` and
+`Example-Network`.
+
+## Reporting security issues
+
+Don't open a public issue for vulnerabilities. Report them privately through the repository's
+**Security** tab → **Report a vulnerability**.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the
+[Apache License 2.0](LICENSE).

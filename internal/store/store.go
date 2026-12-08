@@ -1,0 +1,408 @@
+// Package store persists networks, devices and change events in SQLite.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// Network is a network Nodex has been connected to.
+type Network struct {
+	ID          int64     `json:"id"`
+	Fingerprint string    `json:"fingerprint"`
+	Name        string    `json:"name"`
+	SSID        string    `json:"ssid"`
+	Subnet      string    `json:"subnet"`
+	GatewayIP   string    `json:"gateway_ip"`
+	GatewayMAC  string    `json:"gateway_mac"`
+	DNS         []string  `json:"dns"`
+	FirstSeen   time.Time `json:"first_seen"`
+	LastSeen    time.Time `json:"last_seen"`
+	ScanCount   int64     `json:"scan_count"`
+	DeviceCount int64     `json:"device_count"`
+}
+
+// Device is a host seen on a network.
+type Device struct {
+	ID            int64     `json:"id"`
+	NetworkID     int64     `json:"network_id"`
+	MAC           string    `json:"mac"`
+	IP            string    `json:"ip"`
+	Hostname      string    `json:"hostname"`
+	Vendor        string    `json:"vendor"`
+	RandomizedMAC bool      `json:"randomized_mac"`
+	IsSelf        bool      `json:"is_self"`
+	IsGateway     bool      `json:"is_gateway"`
+	FirstSeen     time.Time `json:"first_seen"`
+	LastSeen      time.Time `json:"last_seen"`
+	SeenCount     int64     `json:"seen_count"`
+}
+
+// Event records a change Nodex noticed.
+type Event struct {
+	ID        int64     `json:"id"`
+	NetworkID int64     `json:"network_id"`
+	DeviceID  *int64    `json:"device_id,omitempty"`
+	Kind      string    `json:"kind"`
+	Detail    string    `json:"detail"`
+	At        time.Time `json:"at"`
+}
+
+// Event kinds.
+const (
+	EventNetworkDiscovered = "network_discovered"
+	EventNetworkJoined     = "network_joined"
+	EventDeviceNew         = "device_new"
+	EventDeviceIPChanged   = "device_ip_changed"
+)
+
+// Store is the Nodex database.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens (and migrates) the database at path.
+func Open(path string) (*Store, error) {
+	dsn := path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // SQLite allows one writer; serialise access.
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// migrations are applied in order; PRAGMA user_version records progress.
+var migrations = []string{
+	`CREATE TABLE networks (
+		id          INTEGER PRIMARY KEY,
+		fingerprint TEXT    NOT NULL UNIQUE,
+		name        TEXT    NOT NULL DEFAULT '',
+		ssid        TEXT    NOT NULL DEFAULT '',
+		subnet      TEXT    NOT NULL,
+		gateway_ip  TEXT    NOT NULL,
+		gateway_mac TEXT    NOT NULL DEFAULT '',
+		dns         TEXT    NOT NULL DEFAULT '',
+		first_seen  INTEGER NOT NULL,
+		last_seen   INTEGER NOT NULL,
+		scan_count  INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE devices (
+		id             INTEGER PRIMARY KEY,
+		network_id     INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+		mac            TEXT    NOT NULL,
+		ip             TEXT    NOT NULL,
+		hostname       TEXT    NOT NULL DEFAULT '',
+		vendor         TEXT    NOT NULL DEFAULT '',
+		randomized_mac INTEGER NOT NULL DEFAULT 0,
+		is_self        INTEGER NOT NULL DEFAULT 0,
+		is_gateway     INTEGER NOT NULL DEFAULT 0,
+		first_seen     INTEGER NOT NULL,
+		last_seen      INTEGER NOT NULL,
+		seen_count     INTEGER NOT NULL DEFAULT 0,
+		UNIQUE (network_id, mac)
+	);
+	CREATE TABLE events (
+		id         INTEGER PRIMARY KEY,
+		network_id INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+		device_id  INTEGER REFERENCES devices(id) ON DELETE CASCADE,
+		kind       TEXT    NOT NULL,
+		detail     TEXT    NOT NULL DEFAULT '',
+		at         INTEGER NOT NULL
+	);
+	CREATE INDEX events_network_at ON events (network_id, at DESC);`,
+}
+
+func (s *Store) migrate() error {
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	for i := version; i < len(migrations); i++ {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ms(t time.Time) int64     { return t.UnixMilli() }
+func fromMS(v int64) time.Time { return time.UnixMilli(v) }
+func splitList(s string) []string {
+	if s == "" {
+		return []string{}
+	}
+	return strings.Split(s, ",")
+}
+
+// ErrNotFound is returned when a record does not exist.
+var ErrNotFound = errors.New("not found")
+
+// NetworkObservation is what a scan learned about the current network.
+type NetworkObservation struct {
+	Fingerprint string
+	SSID        string
+	Subnet      string
+	GatewayIP   string
+	GatewayMAC  string
+	DNS         []string
+}
+
+// UpsertNetwork records a scan of a network and reports whether it is new.
+func (s *Store) UpsertNetwork(ctx context.Context, o NetworkObservation, at time.Time) (Network, bool, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM networks WHERE fingerprint = ?`, o.Fingerprint).Scan(&id)
+	isNew := errors.Is(err, sql.ErrNoRows)
+	dns := strings.Join(o.DNS, ",")
+	switch {
+	case isNew:
+		name := o.SSID
+		if name == "" {
+			name = o.Subnet
+		}
+		res, err := s.db.ExecContext(ctx, `
+			INSERT INTO networks (fingerprint, name, ssid, subnet, gateway_ip, gateway_mac, dns, first_seen, last_seen, scan_count)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			o.Fingerprint, name, o.SSID, o.Subnet, o.GatewayIP, o.GatewayMAC, dns, ms(at), ms(at))
+		if err != nil {
+			return Network{}, false, err
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return Network{}, false, err
+		}
+	case err != nil:
+		return Network{}, false, err
+	default:
+		_, err := s.db.ExecContext(ctx, `
+			UPDATE networks SET
+				name = CASE WHEN name = subnet AND ? <> '' THEN ? ELSE name END,
+				ssid = ?, subnet = ?, gateway_ip = ?,
+				gateway_mac = CASE WHEN ? <> '' THEN ? ELSE gateway_mac END,
+				dns = ?, last_seen = ?, scan_count = scan_count + 1
+			WHERE id = ?`,
+			o.SSID, o.SSID, o.SSID, o.Subnet, o.GatewayIP, o.GatewayMAC, o.GatewayMAC, dns, ms(at), id)
+		if err != nil {
+			return Network{}, false, err
+		}
+	}
+	n, err := s.GetNetwork(ctx, id)
+	return n, isNew, err
+}
+
+const networkCols = `n.id, n.fingerprint, n.name, n.ssid, n.subnet, n.gateway_ip, n.gateway_mac, n.dns,
+	n.first_seen, n.last_seen, n.scan_count,
+	(SELECT COUNT(*) FROM devices d WHERE d.network_id = n.id)`
+
+type scanner interface{ Scan(...any) error }
+
+func scanNetwork(r scanner) (Network, error) {
+	var n Network
+	var dns string
+	var first, last int64
+	err := r.Scan(&n.ID, &n.Fingerprint, &n.Name, &n.SSID, &n.Subnet, &n.GatewayIP, &n.GatewayMAC, &dns,
+		&first, &last, &n.ScanCount, &n.DeviceCount)
+	n.DNS, n.FirstSeen, n.LastSeen = splitList(dns), fromMS(first), fromMS(last)
+	return n, err
+}
+
+// GetNetwork returns one network.
+func (s *Store) GetNetwork(ctx context.Context, id int64) (Network, error) {
+	n, err := scanNetwork(s.db.QueryRowContext(ctx, `SELECT `+networkCols+` FROM networks n WHERE n.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return n, ErrNotFound
+	}
+	return n, err
+}
+
+// ListNetworks returns all networks, most recently seen first.
+func (s *Store) ListNetworks(ctx context.Context) ([]Network, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+networkCols+` FROM networks n ORDER BY n.last_seen DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	networks := []Network{}
+	for rows.Next() {
+		n, err := scanNetwork(rows)
+		if err != nil {
+			return nil, err
+		}
+		networks = append(networks, n)
+	}
+	return networks, rows.Err()
+}
+
+// RenameNetwork sets a user-friendly name for a network.
+func (s *Store) RenameNetwork(ctx context.Context, id int64, name string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE networks SET name = ? WHERE id = ?`, name, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeviceObservation is what a scan learned about one device.
+type DeviceObservation struct {
+	MAC           string
+	IP            string
+	Hostname      string
+	Vendor        string
+	RandomizedMAC bool
+	IsSelf        bool
+	IsGateway     bool
+}
+
+// DeviceChange describes how an upsert changed a device.
+type DeviceChange struct {
+	New   bool
+	OldIP string // set when the device's IP changed
+}
+
+// UpsertDevice records that a device was seen during a scan.
+// Hostname and vendor are only overwritten with non-empty values,
+// so information learned earlier is kept.
+func (s *Store) UpsertDevice(ctx context.Context, networkID int64, o DeviceObservation, at time.Time) (Device, DeviceChange, error) {
+	var change DeviceChange
+	var id int64
+	var oldIP string
+	err := s.db.QueryRowContext(ctx, `SELECT id, ip FROM devices WHERE network_id = ? AND mac = ?`, networkID, o.MAC).
+		Scan(&id, &oldIP)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		change.New = true
+		res, err := s.db.ExecContext(ctx, `
+			INSERT INTO devices (network_id, mac, ip, hostname, vendor, randomized_mac, is_self, is_gateway, first_seen, last_seen, seen_count)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			networkID, o.MAC, o.IP, o.Hostname, o.Vendor, o.RandomizedMAC, o.IsSelf, o.IsGateway, ms(at), ms(at))
+		if err != nil {
+			return Device{}, change, err
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return Device{}, change, err
+		}
+	case err != nil:
+		return Device{}, change, err
+	default:
+		if oldIP != o.IP {
+			change.OldIP = oldIP
+		}
+		_, err := s.db.ExecContext(ctx, `
+			UPDATE devices SET ip = ?,
+				hostname = CASE WHEN ? <> '' THEN ? ELSE hostname END,
+				vendor   = CASE WHEN ? <> '' THEN ? ELSE vendor END,
+				randomized_mac = ?, is_self = ?, is_gateway = ?,
+				last_seen = ?, seen_count = seen_count + 1
+			WHERE id = ?`,
+			o.IP, o.Hostname, o.Hostname, o.Vendor, o.Vendor, o.RandomizedMAC, o.IsSelf, o.IsGateway, ms(at), id)
+		if err != nil {
+			return Device{}, change, err
+		}
+	}
+	d, err := scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE id = ?`, id))
+	return d, change, err
+}
+
+const deviceCols = `id, network_id, mac, ip, hostname, vendor, randomized_mac, is_self, is_gateway, first_seen, last_seen, seen_count`
+
+func scanDevice(r scanner) (Device, error) {
+	var d Device
+	var first, last int64
+	err := r.Scan(&d.ID, &d.NetworkID, &d.MAC, &d.IP, &d.Hostname, &d.Vendor, &d.RandomizedMAC, &d.IsSelf,
+		&d.IsGateway, &first, &last, &d.SeenCount)
+	d.FirstSeen, d.LastSeen = fromMS(first), fromMS(last)
+	return d, err
+}
+
+// ListDevices returns the devices of a network, sorted by IP address.
+func (s *Store) ListDevices(ctx context.Context, networkID int64) ([]Device, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE network_id = ?`, networkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	devices := []Device{}
+	for rows.Next() {
+		d, err := scanDevice(rows)
+		if err != nil {
+			return nil, err
+		}
+		devices = append(devices, d)
+	}
+	sort.Slice(devices, func(i, j int) bool {
+		a, errA := netip.ParseAddr(devices[i].IP)
+		b, errB := netip.ParseAddr(devices[j].IP)
+		if errA != nil || errB != nil {
+			return devices[i].IP < devices[j].IP
+		}
+		return a.Less(b)
+	})
+	return devices, rows.Err()
+}
+
+// AddEvent records an event.
+func (s *Store) AddEvent(ctx context.Context, e Event) (Event, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO events (network_id, device_id, kind, detail, at) VALUES (?, ?, ?, ?, ?)`,
+		e.NetworkID, e.DeviceID, e.Kind, e.Detail, ms(e.At))
+	if err != nil {
+		return e, err
+	}
+	e.ID, err = res.LastInsertId()
+	return e, err
+}
+
+// ListEvents returns the most recent events of a network, newest first.
+func (s *Store) ListEvents(ctx context.Context, networkID int64, limit int) ([]Event, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, network_id, device_id, kind, detail, at FROM events
+		WHERE network_id = ? ORDER BY at DESC, id DESC LIMIT ?`, networkID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := []Event{}
+	for rows.Next() {
+		var e Event
+		var at int64
+		var deviceID sql.NullInt64
+		if err := rows.Scan(&e.ID, &e.NetworkID, &deviceID, &e.Kind, &e.Detail, &at); err != nil {
+			return nil, err
+		}
+		if deviceID.Valid {
+			e.DeviceID = &deviceID.Int64
+		}
+		e.At = fromMS(at)
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}

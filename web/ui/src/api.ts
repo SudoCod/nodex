@@ -1,0 +1,119 @@
+// Types and requests for the Nodex agent API.
+
+export type DeviceType =
+  | "router" | "access_point" | "laptop" | "desktop" | "phone" | "tablet" | "tv"
+  | "printer" | "speaker" | "camera" | "console" | "nas" | "iot" | "unknown";
+
+export type Connection = "wifi" | "wired" | "uplink" | "unknown";
+
+export interface Device {
+  id: number;
+  network_id: number;
+  mac: string;
+  ip: string;
+  hostname: string;
+  vendor: string;
+  randomized_mac: boolean;
+  is_self: boolean;
+  is_gateway: boolean;
+  first_seen: string;
+  last_seen: string;
+  seen_count: number;
+  type: DeviceType;
+  type_label: string;
+  connection: Connection;
+  connection_known: boolean;
+}
+
+export interface Network {
+  id: number;
+  fingerprint: string;
+  name: string;
+  ssid: string;
+  subnet: string;
+  gateway_ip: string;
+  gateway_mac: string;
+  dns: string[];
+  first_seen: string;
+  last_seen: string;
+  scan_count: number;
+  device_count: number;
+  devices: Device[];
+}
+
+export interface Connectivity {
+  interface: string;
+  mac: string;
+  ip: string;
+  gateway: string;
+  dns: string[] | null;
+  ssid: string;
+}
+
+export interface Status {
+  passive: boolean;
+  scanning: boolean;
+  current_network_id: number;
+  connection: Connectivity | null;
+  last_scan: string;
+  last_error?: string;
+}
+
+export interface Graph {
+  status: Status;
+  networks: Network[];
+}
+
+export interface NodexEvent {
+  id: number;
+  network_id: number;
+  device_id?: number;
+  kind: string;
+  detail: string;
+  at: string;
+}
+
+export interface LiveMessage {
+  type: string;
+  network_id?: number;
+  detail?: string;
+  at: string;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: { "X-Nodex": "1", "Content-Type": "application/json", ...(init.headers ?? {}) },
+  });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  if (res.status === 202 || res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  graph: () => request<Graph>("/api/graph"),
+  events: (networkId: number, limit = 30) =>
+    request<NodexEvent[]>(`/api/networks/${networkId}/events?limit=${limit}`),
+  scan: () => request<void>("/api/scan", { method: "POST" }),
+  rename: (networkId: number, name: string) =>
+    request<Network>(`/api/networks/${networkId}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  stream: (onMessage: (m: LiveMessage) => void, onOpen: () => void) => {
+    const es = new EventSource("/api/stream");
+    es.onmessage = (e) => onMessage(JSON.parse(e.data) as LiveMessage);
+    es.onopen = onOpen;
+    return es;
+  },
+};
+
+/** A device is online if it was seen in its network's latest scan. */
+export function isOnline(d: Device, n: Network): boolean {
+  return new Date(d.last_seen).getTime() >= new Date(n.last_seen).getTime();
+}
+
+export function displayName(d: Device): string {
+  if (d.is_self && d.hostname) return d.hostname;
+  if (d.hostname) return d.hostname.replace(/\.(lan|local|home|localdomain)$/i, "");
+  if (d.is_gateway) return "Gateway";
+  if (d.vendor) return d.vendor.replace(/,?\s+(inc\.?|corporation|corp\.?|co\.?,? ?ltd\.?|ltd\.?|llc|gmbh)$/i, "");
+  return d.type_label;
+}

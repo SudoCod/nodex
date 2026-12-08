@@ -1,0 +1,179 @@
+// The details panel shown when something in the world is clicked.
+import { api, displayName, isOnline, type Device, type Graph, type Network } from "./api";
+import { ago, h, when } from "./dom";
+import type { Selection } from "./scene/world";
+import { hex, typeColor, typeName, typeOrder } from "./theme";
+
+export interface PanelActions {
+  focus(selection: Selection): void;
+  select(selection: Selection): void;
+  renamed(): void;
+}
+
+const connectionText: Record<string, string> = {
+  wifi: "Wi-Fi",
+  wired: "Ethernet cable",
+  uplink: "Internet uplink",
+  unknown: "Unknown",
+};
+
+function kind(label: string, color: number): HTMLElement {
+  return h("span", { class: "kind", style: `color:${hex(color)}` }, h("i", { style: `background:${hex(color)}` }), label);
+}
+
+function facts(rows: [string, Node | string | null | undefined][]): HTMLElement {
+  const dl = h("dl", { class: "facts" });
+  for (const [k, v] of rows) {
+    if (v === null || v === undefined || v === "") continue;
+    dl.append(h("dt", {}, k), h("dd", {}, v));
+  }
+  return dl;
+}
+
+const mono = (s: string) => h("span", { class: "mono" }, s);
+
+function copyButton(text: string, label: string): HTMLElement {
+  const btn = h("button", {
+    class: "ghost",
+    type: "button",
+    onclick: () => {
+      void navigator.clipboard?.writeText(text);
+      btn.textContent = "Copied";
+      setTimeout(() => (btn.textContent = label), 1200);
+    },
+  }, label);
+  return btn;
+}
+
+export function devicePanel(d: Device, n: Network, actions: PanelActions): HTMLElement {
+  const online = isOnline(d, n);
+  const color = typeColor[d.type];
+  const tags: string[] = [];
+  if (d.is_self) tags.push("This computer");
+  if (d.is_gateway) tags.push("Gateway");
+  if (d.randomized_mac) tags.push("Private MAC");
+
+  const conn = d.connection;
+  return h("div", {},
+    kind(d.type_label || typeName[d.type], color),
+    h("h2", {}, displayName(d)),
+    h("div", { class: "sub" }, [d.vendor, d.hostname && d.hostname !== displayName(d) ? d.hostname : ""].filter(Boolean).join(" · ") || "No vendor or hostname yet"),
+    h("div", { class: "pills" },
+      h("span", { class: `pill ${online ? "online" : "offline"}` }, h("span", { class: "dot" }), online ? "Online" : `Offline · seen ${ago(d.last_seen)}`),
+      h("span", { class: `pill ${conn}` }, `${connectionText[conn]}${d.connection_known || conn === "unknown" ? "" : " (likely)"}`),
+      ...tags.map((t) => h("span", { class: "pill" }, t)),
+    ),
+    facts([
+      ["IP address", mono(d.ip)],
+      ["MAC address", mono(d.mac)],
+      ["Vendor", d.vendor || (d.randomized_mac ? "Hidden (randomized address)" : "Unknown")],
+      ["Hostname", d.hostname || "—"],
+      ["Device type", `${typeName[d.type]} (best guess)`],
+      ["Connection", `${connectionText[conn]}${d.connection_known ? "" : conn === "unknown" ? "" : " — guessed from type"}`],
+      ["Network", n.name],
+      ["First seen", when(d.first_seen)],
+      ["Last seen", `${when(d.last_seen)} (${ago(d.last_seen)})`],
+      ["Times seen", String(d.seen_count)],
+    ]),
+    d.randomized_mac ? h("p", { class: "note" },
+      "This device uses a private (randomized) MAC address, a privacy feature of modern phones and laptops. It hides the manufacturer and can change between networks.") : null,
+    h("div", { class: "actions" },
+      copyButton(d.ip, "Copy IP"),
+      copyButton(d.mac, "Copy MAC"),
+      h("button", { class: "ghost", type: "button", onclick: () => actions.focus({ kind: "network", networkId: n.id }) }, "Show network"),
+    ),
+  );
+}
+
+export function networkPanel(n: Network, current: boolean, actions: PanelActions): HTMLElement {
+  const online = n.devices.filter((d) => isOnline(d, n));
+  const counts = new Map<string, number>();
+  for (const d of n.devices) counts.set(d.type, (counts.get(d.type) ?? 0) + 1);
+  const max = Math.max(1, ...counts.values());
+  const gateway = n.devices.find((d) => d.is_gateway);
+  const wifiCount = n.devices.filter((d) => d.connection === "wifi").length;
+  const wiredCount = n.devices.filter((d) => d.connection === "wired").length;
+
+  const rename = h("button", {
+    type: "button",
+    onclick: async () => {
+      const name = prompt("Name this network", n.name)?.trim();
+      if (!name) return;
+      await api.rename(n.id, name);
+      actions.renamed();
+    },
+  }, "Rename");
+
+  const timeline = h("ul", { class: "timeline" }, h("li", { class: "note" }, "Loading…"));
+  api.events(n.id, 25).then((events) => {
+    timeline.replaceChildren(...(events.length
+      ? events.map((e) => h("li", {}, h("time", {}, `${when(e.at)} · ${ago(e.at)}`), e.detail))
+      : [h("li", { class: "note" }, "Nothing has changed yet.")]));
+  }).catch(() => timeline.replaceChildren(h("li", { class: "note" }, "Could not load activity.")));
+
+  return h("div", {},
+    kind(current ? "Current network" : "Known network", 0x38e1ff),
+    h("h2", {}, n.name, rename),
+    h("div", { class: "sub" }, n.ssid ? `Wi-Fi “${n.ssid}”` : "Wired network"),
+    h("div", { class: "pills" },
+      h("span", { class: "pill online" }, h("span", { class: "dot" }), `${online.length} online`),
+      h("span", { class: "pill" }, `${n.devices.length} known devices`),
+      wifiCount ? h("span", { class: "pill wifi" }, `${wifiCount} Wi-Fi`) : null,
+      wiredCount ? h("span", { class: "pill wired" }, `${wiredCount} wired`) : null,
+    ),
+    facts([
+      ["Subnet", mono(n.subnet)],
+      ["Gateway", mono(n.gateway_ip)],
+      ["Gateway MAC", n.gateway_mac ? mono(n.gateway_mac) : null],
+      ["Router vendor", gateway?.vendor],
+      ["DNS", n.dns.length ? mono(n.dns.join(", ")) : null],
+      ["First joined", when(n.first_seen)],
+      ["Last seen", `${when(n.last_seen)} (${ago(n.last_seen)})`],
+      ["Scans", String(n.scan_count)],
+      ["Fingerprint", mono(n.fingerprint)],
+    ]),
+    h("h3", {}, "Devices by type"),
+    h("div", { class: "breakdown" },
+      ...[...typeOrder, "router" as const].filter((t) => counts.has(t)).map((t) => {
+        const c = counts.get(t)!;
+        const color = hex(typeColor[t]);
+        return h("div", { class: "row" },
+          h("span", {}, typeName[t]),
+          h("div", { class: "track" }, h("span", { style: `width:${(c / max) * 100}%;background:${color};box-shadow:0 0 8px ${color}` })),
+          h("span", { class: "n" }, String(c)),
+        );
+      }),
+    ),
+    gateway ? h("div", { class: "actions", style: "margin-top:14px" },
+      h("button", { class: "ghost", type: "button", onclick: () => actions.select({ kind: "device", networkId: n.id, deviceId: gateway.id }) }, "Inspect router"),
+    ) : null,
+    h("h3", {}, "Activity"),
+    timeline,
+  );
+}
+
+export function internetPanel(graph: Graph): HTMLElement {
+  const s = graph.status;
+  const c = s.connection;
+  const devices = graph.networks.reduce((sum, n) => sum + n.devices.length, 0);
+  return h("div", {},
+    kind("Internet", 0x38e1ff),
+    h("h2", {}, "Everything Nodex knows"),
+    h("div", { class: "sub" }, `${graph.networks.length} network${graph.networks.length === 1 ? "" : "s"} · ${devices} devices remembered`),
+    h("h3", {}, "This computer"),
+    c ? facts([
+      ["Interface", mono(c.interface)],
+      ["IP address", mono(c.ip)],
+      ["MAC address", mono(c.mac)],
+      ["Gateway", mono(c.gateway)],
+      ["Wi-Fi", c.ssid || "Not on Wi-Fi"],
+      ["DNS", c.dns?.length ? mono(c.dns.join(", ")) : null],
+    ]) : h("p", { class: "note" }, s.last_error ? `Not connected: ${s.last_error}` : "No active network."),
+    h("h3", {}, "Agent"),
+    facts([
+      ["Mode", s.passive ? "Passive (no sweeps)" : "Active (subnet sweep)"],
+      ["Last scan", s.last_scan && !s.last_scan.startsWith("0001") ? `${when(s.last_scan)} (${ago(s.last_scan)})` : "Never"],
+      ["Status", s.scanning ? "Scanning…" : "Idle"],
+    ]),
+  );
+}

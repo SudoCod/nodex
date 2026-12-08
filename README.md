@@ -1,10 +1,25 @@
 # Nodex
 
-**Nodex learns every network you connect to.**
+[![CI](https://github.com/SudoCod/nodex/actions/workflows/ci.yml/badge.svg)](https://github.com/SudoCod/nodex/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
+**Nodex learns every network you connect to, and shows it to you as a 3D world.**
 
 Nodex is a cross-platform network discovery app. It runs as a small local agent on your computer and gives you a web dashboard on `localhost`. Each time you join a network, Nodex recognises it, finds the devices on it, gathers what it can about each one, and remembers it all. When you come back to a network, you see what changed since your last visit.
 
-> ⚠️ **Status:** early development. The features below describe the planned design.
+> ⚠️ **Status:** early development. See the [roadmap](#roadmap) for what works today and
+> what's planned.
+
+## Quick start
+
+```sh
+git clone https://github.com/SudoCod/nodex.git
+cd nodex
+go build -o nodex ./cmd/nodex
+./nodex
+```
+
+Open **http://127.0.0.1:7878**. No root or admin rights are needed.
 
 ---
 
@@ -16,7 +31,10 @@ Nodex is a cross-platform network discovery app. It runs as a small local agent 
 - **Persistent memory:** stores every network and device it sees, with first-seen and last-seen times and full change history.
 - **Change detection:** flags new devices, devices that have gone away, IP changes and newly opened ports.
 - **Identity across visits:** links the same device across sessions using several signals, so it copes with MAC randomisation on phones.
-- **Live dashboard:** real-time updates over WebSocket, device lists and a topology graph.
+- **3D world view:** every known network floats as a platform around an "Internet" globe. Devices
+  appear as 3D models of their type (router, laptop, phone, TV, printer, speaker, camera…), wired
+  links as cables with moving packets, Wi-Fi links as radio waves. Click anything for details.
+- **Live updates:** new devices, reconnects and scans stream in over Server-Sent Events.
 - **Runs anywhere:** a single binary for Linux, macOS and Windows on x86_64 and ARM64.
 - **Works without admin rights:** runs in a limited mode by default, and unlocks deeper discovery when it has elevated privileges.
 - **Passive mode:** listens without sending probes, for networks you don't control.
@@ -50,9 +68,8 @@ Browsers can't scan networks (no raw sockets, ARP or multicast), so Nodex is a *
 | Agent / backend | Go                                                  |
 | Packet capture  | gopacket + libpcap / Npcap (optional)               |
 | Storage         | SQLite (`modernc.org/sqlite`, pure Go)              |
-| Frontend        | SvelteKit or React + Vite (static build, embedded)  |
-| Live updates    | WebSocket / Server-Sent Events                      |
-| Topology graph  | Cytoscape.js                                        |
+| Frontend        | TypeScript + Three.js, built with Vite, embedded     |
+| Live updates    | Server-Sent Events                                  |
 | Desktop shell   | Wails (optional, planned)                           |
 
 ## Discovery methods
@@ -75,29 +92,82 @@ Each method is a self-contained **probe**. Nodex runs whichever probes the curre
 | TCP/IP fingerprinting    | OS guess from TTL and TCP window size             | Yes              |
 | nmap integration         | Detailed OS and service detection (if installed)  | Depends          |
 
-## Project layout (planned)
+## Project layout
 
 ```
 nodex/
-├── cmd/nodex/          # entrypoint
+├── cmd/nodex/          # entrypoint and flags
 ├── internal/
+│   ├── netinfo/        # detects the current interface, subnet, gateway, DNS, SSID
 │   ├── netid/          # network fingerprinting
-│   ├── probes/         # arp, mdns, ssdp, netbios, portscan, dhcp, ...
-│   ├── inventory/      # device merging, identity, confidence scoring
-│   ├── store/          # SQLite schema and migrations
-│   └── api/            # REST + WebSocket handlers
-└── web/                # frontend, embedded into the binary at build time
+│   ├── arp/            # reads the OS ARP table (Linux, macOS/BSD, Windows)
+│   ├── discovery/      # subnet sweep and reverse DNS
+│   ├── oui/            # MAC vendor lookup (IEEE registry, cached)
+│   ├── mac/            # MAC address parsing and classification
+│   ├── classify/       # device type and connection guesses
+│   ├── engine/         # scan loop, change detection, live event hub
+│   ├── store/          # SQLite schema, migrations and queries
+│   └── api/            # REST API and Server-Sent Events stream
+└── web/
+    ├── ui/             # dashboard source (TypeScript + Three.js)
+    └── dist/           # built dashboard, embedded into the binary (committed)
 ```
 
 ## Getting started
 
-> Build instructions will be added once the first version of the agent is ready.
+Requires Go 1.26 or newer.
 
 ```sh
-# planned
-nodex            # start the agent and open the dashboard
-nodex --passive  # listen only, send no probes
+go build -o nodex ./cmd/nodex
+./nodex
 ```
+
+Then open **http://127.0.0.1:7878**. Nodex scans immediately, every 2 minutes afterwards, and
+whenever you move to a different network. On the first run it downloads the IEEE vendor database
+(about 4 MB) into the data directory.
+
+| Flag        | Default                    | Description                                  |
+|-------------|----------------------------|----------------------------------------------|
+| `-addr`     | `127.0.0.1:7878`           | Dashboard address                            |
+| `-data`     | OS config dir + `/nodex`   | Where the database and vendor cache live     |
+| `-passive`  | `false`                    | Don't sweep the subnet; only read what the OS already knows |
+| `-interval` | `2m`                       | Time between scans                           |
+| `-v`        | `false`                    | Verbose logging                              |
+
+Build for another OS with `GOOS`/`GOARCH`, for example
+`GOOS=windows GOARCH=amd64 go build -o nodex.exe ./cmd/nodex`.
+
+Run the tests with `go test ./...`.
+
+### Working on the dashboard
+
+The built dashboard in `web/dist` is committed, so building the agent doesn't need Node.js.
+To change the UI you need Node.js 20+:
+
+```sh
+cd web/ui
+npm install
+npm run dev      # hot-reloading dev server; proxies /api to an agent on 127.0.0.1:7878
+npm run build    # type-checks and writes web/dist; rebuild the Go binary afterwards
+```
+
+Set `NODEX_URL` to point the dev server at an agent elsewhere.
+
+### API
+
+| Method & path                        | Description                         |
+|--------------------------------------|-------------------------------------|
+| `GET /api/status`                    | Current connection and scan state   |
+| `GET /api/graph`                     | All networks with classified devices |
+| `GET /api/networks`                  | All known networks                  |
+| `GET /api/networks/{id}`             | One network                         |
+| `PATCH /api/networks/{id}`           | Rename: `{"name": "..."}`           |
+| `GET /api/networks/{id}/devices`     | Devices on a network                |
+| `GET /api/networks/{id}/events`      | Change history (`?limit=`)          |
+| `POST /api/scan`                     | Start a scan now                    |
+| `GET /api/stream`                    | Live updates (Server-Sent Events)   |
+
+Requests other than `GET` must send an `X-Nodex` header.
 
 ### Privileges
 
@@ -106,21 +176,49 @@ nodex --passive  # listen only, send no probes
 - **macOS:** run with `sudo` for ARP sweeps and packet capture.
 - **Windows:** install [Npcap](https://npcap.com/) and run as Administrator for full discovery.
 
-Without these, Nodex still runs and uses only the unprivileged probes.
+Without these, Nodex still runs and uses only the unprivileged probes. Everything in the current
+version works without elevated privileges.
+
+## Roadmap
+
+**Working today**
+
+- [x] Network detection and fingerprinting (Linux, macOS, Windows)
+- [x] Device discovery from a subnet sweep and the OS ARP table
+- [x] Vendor lookup (IEEE OUI), reverse DNS, randomized-MAC detection
+- [x] Device type and connection guesses (Wi-Fi, wired)
+- [x] History: first seen, last seen, change events per network
+- [x] 3D dashboard with live updates
+- [x] Passive mode
+
+**Next**
+
+- [ ] mDNS / Bonjour and SSDP / UPnP probes for names, models and services
+- [ ] NetBIOS / LLMNR names
+- [ ] Port scan and banner grabbing for services
+- [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
+- [ ] Access token for exposing the dashboard to other machines
+- [ ] Listening on several addresses at once (for example localhost and Tailscale)
+- [ ] Release binaries for each platform
 
 ## Security and responsible use
 
-- The dashboard binds to `127.0.0.1` only and requires an access token.
+- The dashboard binds to `127.0.0.1` by default and rejects requests whose `Host` isn't a loopback
+  name, which blocks DNS-rebinding attacks.
+- If you bind it to another address with `-addr` (for example a Tailscale IP), anyone who can reach
+  that address can see the dashboard: there's no login yet. Never bind it to a LAN or public
+  address you don't trust.
 - The database holds a map of every network you have visited. Treat it as sensitive.
 - **Only actively scan networks you own or are authorised to test.** On public, hotel or corporate networks, use passive mode. Port scanning can break acceptable-use policies and, in some places, the law.
 
 ## Contributing
 
-Development happens on forks, with changes merged back through pull requests:
+Contributions are welcome. Development happens on forks, with changes merged back through pull
+requests to `SudoCod/nodex:main`.
 
-1. Fork `SudoCod/nodex`.
-2. Create a feature branch: `git checkout -b feature/my-change`.
-3. Commit, push to your fork, and open a pull request against `SudoCod/nodex:main`.
+Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first. It covers the required tools (Go 1.26+, and
+Node.js 20+ for dashboard work), the branch workflow, the checks every pull request must pass, and
+the rules for discovery probes and test data.
 
 ## License
 
