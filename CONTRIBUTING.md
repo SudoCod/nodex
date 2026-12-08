@@ -10,7 +10,7 @@ in more detail, written for AI tools, so generated changes follow the project's 
 
 | Tool    | Version | Needed for                                     |
 |---------|---------|------------------------------------------------|
-| Go      | 1.26+   | Building and testing the agent                 |
+| Go      | 1.26+ (use the latest release) | Building and testing the agent |
 | Node.js | 20+     | Only if you change the dashboard (`web/ui`)    |
 | Git     | any     | —                                              |
 

@@ -124,7 +124,8 @@ nodex/
 
 ## Getting started
 
-Requires Go 1.26 or newer.
+Requires Go 1.26 or newer. Build with the **latest Go release**: it includes security fixes for
+the standard library that older 1.26.x releases lack (CI checks this with `govulncheck`).
 
 ```sh
 go build -o nodex ./cmd/nodex

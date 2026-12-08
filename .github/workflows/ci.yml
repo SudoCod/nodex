@@ -94,9 +94,12 @@ jobs:
             git fetch -q --depth 1 origin "${GITHUB_REF%/merge}/head"
           fi
           git checkout -q FETCH_HEAD
+      # Check against the latest Go release, which is what Nodex should be
+      # built with. (The Go jobs above test the minimum version in go.mod.)
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
       # Reports only vulnerabilities in code Nodex actually calls.
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
