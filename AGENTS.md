@@ -30,6 +30,7 @@ internal/
   arp/                reads the OS ARP table (Linux /proc, macOS/BSD `arp -an`, Windows `arp -a`)
   discovery/          Hosts(), Nudge(), Trickle() (rate-limited sweep), ReverseDNS()
   mdns/               Browse(): ≤3 mDNS packets, answers read on the shared mDNS port for seconds
+  asn/                who owns a public IP (iptoasn.com database, downloaded monthly, local lookups)
   trace/              Trace(): one paced probe per hop toward a public target (no root; per-OS probe)
   ssdp/               Search() (one M-SEARCH), Describe() (safe fetch of a device's UPnP XML),
                       ExternalIP() (one SOAP request asking the router for its public address)
@@ -128,8 +129,10 @@ Nodex learns slowly. It must never flood a network.
 ### 3. Privacy (MUST)
 
 - Data stays on the user's computer. **Never** add telemetry, analytics, crash reporting, remote
-  logging, accounts, or uploads. The only allowed outbound request besides discovery is the IEEE
-  vendor list download in `internal/oui`.
+  logging, accounts, or uploads. The only allowed outbound requests besides discovery are two
+  public database downloads, each about once a month: the IEEE vendor list (`internal/oui`) and
+  the iptoasn.com address-owner database (`internal/asn`). Lookups in them are always local;
+  never send an address to an online service to look it up.
 - Never commit real network data: databases, logs, screenshots or command output showing real
   MAC addresses, hostnames, SSIDs or IP addresses. In code, tests and docs use documentation
   values: MACs like `a0:b1:c2:d3:e4:f5`, IPs from `192.0.2.0/24`, `198.51.100.0/24`,

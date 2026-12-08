@@ -22,6 +22,8 @@ import (
 	"github.com/SudoCod/nodex/internal/oui"
 	"github.com/SudoCod/nodex/internal/store"
 	"github.com/SudoCod/nodex/web"
+
+	"github.com/SudoCod/nodex/internal/asn"
 )
 
 func main() {
@@ -89,6 +91,7 @@ func run() error {
 	// appear without waiting for the next scheduled scan.
 	var eng *engine.Engine
 	vendorsReady := make(chan struct{})
+	owners := asn.Load(ctx, *dataDir, log, nil)
 	vendors := oui.Load(ctx, *dataDir, log, func() {
 		<-vendorsReady
 		eng.TriggerScan()
@@ -115,6 +118,7 @@ func run() error {
 	}
 	handler := api.New(st, eng, hub, web.FS(), loopbackOnly, log)
 	handler.AllowHosts(extra...)
+	handler.SetOwners(owners)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,

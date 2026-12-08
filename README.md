@@ -137,7 +137,10 @@ go build -o nodex ./cmd/nodex
 
 Then open **http://127.0.0.1:7878**. Nodex starts learning the network straight away and keeps
 learning slowly in the background (see [Network impact](#network-impact)). On the first run it
-downloads the IEEE vendor database (about 4 MB) into the data directory.
+downloads the IEEE vendor database (about 4 MB) and the public-domain [iptoasn.com](https://iptoasn.com)
+address-owner database (about 11 MB) into the data directory, and refreshes them about once a
+month. Owner lookups (which provider or company an internet address belongs to) happen locally;
+no address is ever sent anywhere to look it up.
 
 | Flag           | Default                  | Description                                              |
 |----------------|--------------------------|----------------------------------------------------------|
@@ -305,7 +308,7 @@ version works without elevated privileges.
   public address and NAT type
 - [x] Internet side, part 2: remote hosts this computer talks to (from the OS connection table, opt-in)
 - [x] Internet side, part 3: the path to the internet (traceroute to the provider)
-- [ ] Internet side, part 4: who owns each public address (offline ASN database)
+- [x] Internet side, part 4: who owns each public address (offline ASN database)
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
 - [ ] Access token for exposing the dashboard to other machines

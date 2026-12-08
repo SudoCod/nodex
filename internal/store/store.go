@@ -12,6 +12,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/SudoCod/nodex/internal/asn"
 )
 
 // Network is a network Nodex has been connected to.
@@ -414,6 +416,9 @@ type PathHop struct {
 	Hop   int     `json:"hop"`
 	IP    string  `json:"ip"`
 	RTTms float64 `json:"rtt_ms"`
+	// Owner is filled in by the API from the address-owner database; it
+	// is not stored.
+	Owner *asn.Owner `json:"owner,omitempty"`
 }
 
 // Path is the last traced route from a network to the internet.
@@ -493,6 +498,9 @@ type RemoteHost struct {
 	FirstSeen time.Time `json:"first_seen"`
 	LastSeen  time.Time `json:"last_seen"`
 	SeenCount int64     `json:"seen_count"`
+	// Owner is filled in by the API from the address-owner database; it
+	// is not stored.
+	Owner *asn.Owner `json:"owner,omitempty"`
 }
 
 // maxHostServices bounds how many ports are kept per remote host.

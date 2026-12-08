@@ -14,6 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/SudoCod/nodex/internal/asn"
 	"github.com/SudoCod/nodex/internal/engine"
 	"github.com/SudoCod/nodex/internal/policy"
 	"github.com/SudoCod/nodex/internal/store"
@@ -279,5 +280,40 @@ func TestGetPath(t *testing.T) {
 	}
 	if rec := send(s, "GET", "/api/networks/999/path", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown network: %d", rec.Code)
+	}
+}
+
+func TestOwnersAreAdded(t *testing.T) {
+	s := newServer(t)
+	ctx := t.Context()
+	db, err := asn.FromTSV(strings.NewReader("198.51.100.0\t198.51.100.255\t64500\tGB\tEXAMPLE-NET Example Networks\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetOwners(db)
+	n, _, _ := s.store.UpsertNetwork(ctx, store.NetworkObservation{Fingerprint: "f", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	_, _ = s.store.SetPublicIP(ctx, n.ID, "198.51.100.7", "", time.Now())
+	_ = s.store.SavePath(ctx, n.ID, store.Path{Target: "198.51.100.53", At: time.Now(), Hops: []store.PathHop{{Hop: 1, IP: "10.0.0.1"}, {Hop: 2, IP: "198.51.100.1"}}})
+	_ = s.store.UpsertRemoteHost(ctx, n.ID, "198.51.100.20", "", []string{"443"}, time.Now())
+	id := strconv.FormatInt(n.ID, 10)
+
+	var g struct {
+		Networks []NetworkView `json:"networks"`
+	}
+	if err := json.Unmarshal(send(s, "GET", "/api/graph", "").Body.Bytes(), &g); err != nil || len(g.Networks) != 1 {
+		t.Fatal(err)
+	}
+	if o := g.Networks[0].PublicOwner; o == nil || o.ASN != 64500 {
+		t.Errorf("public owner: %+v", o)
+	}
+	var p store.Path
+	_ = json.Unmarshal(send(s, "GET", "/api/networks/"+id+"/path", "").Body.Bytes(), &p)
+	if len(p.Hops) != 2 || p.Hops[0].Owner != nil || p.Hops[1].Owner == nil || p.Hops[1].Owner.Name != "EXAMPLE-NET Example Networks" {
+		t.Errorf("hops: %+v", p.Hops)
+	}
+	var hosts []store.RemoteHost
+	_ = json.Unmarshal(send(s, "GET", "/api/networks/"+id+"/remote-hosts", "").Body.Bytes(), &hosts)
+	if len(hosts) != 1 || hosts[0].Owner == nil || hosts[0].Owner.Country != "GB" {
+		t.Errorf("hosts: %+v", hosts)
 	}
 }

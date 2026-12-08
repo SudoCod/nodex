@@ -16,6 +16,9 @@ import (
 	"github.com/SudoCod/nodex/internal/engine"
 	"github.com/SudoCod/nodex/internal/policy"
 	"github.com/SudoCod/nodex/internal/store"
+
+	"github.com/SudoCod/nodex/internal/asn"
+	"github.com/SudoCod/nodex/internal/upstream"
 )
 
 // Server is the HTTP handler for Nodex.
@@ -30,6 +33,29 @@ type Server struct {
 	// pages in the user's browser.
 	loopbackOnly bool
 	extraHosts   []net.IP
+	owners       *asn.DB // address-owner database; nil until set
+}
+
+// SetOwners sets the database used to say who owns public addresses.
+func (s *Server) SetOwners(db *asn.DB) { s.owners = db }
+
+func (s *Server) owner(ip string) *asn.Owner {
+	return s.owners.Lookup(net.ParseIP(ip))
+}
+
+// statusView is the engine status with owners added to public addresses.
+func (s *Server) statusView() engine.Status {
+	st := s.engine.Status()
+	if st.Upstream != nil {
+		up := *st.Upstream // copy: the engine's value is shared
+		up.Resolvers = make([]upstream.Resolver, len(st.Upstream.Resolvers))
+		for i, r := range st.Upstream.Resolvers {
+			r.Owner = s.owner(r.IP)
+			up.Resolvers[i] = r
+		}
+		st.Upstream = &up
+	}
+	return st
 }
 
 // AllowHosts also accepts requests whose Host is one of ips, for example
@@ -145,7 +171,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	s.writeJSON(w, s.engine.Status())
+	s.writeJSON(w, s.statusView())
 }
 
 func (s *Server) listNetworks(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +233,9 @@ type DeviceView struct {
 // NetworkView is a network with its devices.
 type NetworkView struct {
 	store.Network
-	Devices []DeviceView `json:"devices"`
+	// PublicOwner is the network the router's public address belongs to.
+	PublicOwner *asn.Owner   `json:"public_owner,omitempty"`
+	Devices     []DeviceView `json:"devices"`
 }
 
 func (s *Server) devicesFor(r *http.Request, n store.Network) ([]DeviceView, error) {
@@ -270,12 +298,12 @@ func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		views[i] = NetworkView{Network: n, Devices: devices}
+		views[i] = NetworkView{Network: n, Devices: devices, PublicOwner: s.owner(n.PublicIP)}
 	}
 	s.writeJSON(w, struct {
 		Status   engine.Status `json:"status"`
 		Networks []NetworkView `json:"networks"`
-	}{s.engine.Status(), views})
+	}{s.statusView(), views})
 }
 
 func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
@@ -305,6 +333,9 @@ func (s *Server) getPath(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	for i := range p.Hops {
+		p.Hops[i].Owner = s.owner(p.Hops[i].IP)
+	}
 	s.writeJSON(w, p)
 }
 
@@ -325,6 +356,9 @@ func (s *Server) listRemoteHosts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	for i := range hosts {
+		hosts[i].Owner = s.owner(hosts[i].IP)
 	}
 	s.writeJSON(w, hosts)
 }

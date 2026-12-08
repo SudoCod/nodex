@@ -1,5 +1,5 @@
 // The details panel shown when something in the world is clicked.
-import { api, displayName, isOnline, isSet, natLabel, portLabel, serviceLabel, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
+import { api, displayName, isOnline, isSet, natLabel, ownerLabel, portLabel, serviceLabel, type Owner, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
 import { hex, typeColor, typeName, typeOrder } from "./theme";
@@ -138,6 +138,7 @@ export function networkPanel(n: Network, current: boolean, actions: PanelActions
       ["Router vendor", gateway?.vendor],
       ["DNS", n.dns.length ? mono(n.dns.join(", ")) : null],
       ["Public address", n.public_ip ? mono(n.public_ip) : null],
+      ["Provider", ownerLabel(n.public_owner) || null],
       ["Internet", n.public_ip ? natLabel[n.nat ?? ""] : null],
       ["First joined", when(n.first_seen)],
       ["Last seen", `${when(n.last_seen)} (${ago(n.last_seen)})`],
@@ -223,6 +224,7 @@ function upstreamSection(graph: Graph): Node[] {
   const out: Node[] = [h("h3", {}, "Path to the internet")];
   out.push(facts([
     ["Public address", current?.public_ip ? mono(current.public_ip) : null],
+    ["Provider", ownerLabel(current?.public_owner) || null],
     ["Connection", current?.public_ip ? natLabel[current.nat ?? ""] : null],
     ["Asked the router", current?.public_ip && isSet(current.public_ip_at) ? ago(current.public_ip_at) : null],
   ]));
@@ -231,7 +233,7 @@ function upstreamSection(graph: Graph): Node[] {
   }
   if (up.resolvers.length) {
     out.push(facts(up.resolvers.map((r): [string, Node] =>
-      [r.gateway ? "DNS (router)" : "DNS", h("span", {}, mono(r.ip), ` ${resolverLabel[r.kind]}`)])));
+      [r.gateway ? "DNS (router)" : "DNS", h("span", {}, mono(r.ip), ` ${r.owner ? ownerLabel(r.owner) : resolverLabel[r.kind]}`)])));
   }
   if (up.tunnels.length) {
     out.push(h("h3", {}, "Other networks this computer is on"));
@@ -261,7 +263,7 @@ function routeSection(graph: Graph): Node[] {
     list.replaceChildren(
       ...p.hops.map((hop) => h("li", {},
         h("time", {}, hop.ip ? `hop ${hop.hop} · ${hop.rtt_ms.toFixed(1)} ms` : `hop ${hop.hop}`),
-        hop.ip ? h("span", {}, mono(hop.ip), " ", hopLabel(hop.ip, p.target)) : h("span", { class: "note" }, "didn't answer"))),
+        hop.ip ? h("span", {}, mono(hop.ip), " ", hop.owner ? ownerLabel(hop.owner) : hopLabel(hop.ip, p.target)) : h("span", { class: "note" }, "didn't answer"))),
       h("li", { class: "note" }, `${p.reached ? "Reached" : "Toward"} ${p.target}, traced ${ago(p.at)}.`),
     );
   }).catch(() => list.replaceChildren(h("li", { class: "note" }, "Could not load the route.")));
@@ -274,6 +276,20 @@ function hopLabel(ip: string, target: string): string {
   if (ip.startsWith("100.") && Number(ip.split(".")[1]) >= 64 && Number(ip.split(".")[1]) < 128) return hopKind.carrier_nat;
   if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return hopKind.private;
   return "";
+}
+
+/** "Mostly: Cloudflare (12), Google (8), …" for a list of hosts. */
+function ownerSummary(owners: (Owner | undefined)[]): HTMLElement {
+  const counts = new Map<string, number>();
+  for (const o of owners) {
+    if (!o) continue;
+    const label = ownerLabel(o).replace(/ \(AS.*$/, "");
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return h("li", { class: "note" }, top.length
+    ? `Mostly: ${top.map(([n, c]) => `${n} (${c})`).join(", ")}`
+    : "Owners appear once the address-owner database has downloaded.");
 }
 
 function remoteHostsSection(graph: Graph, actions: PanelActions): Node[] {
@@ -300,9 +316,10 @@ function remoteHostsSection(graph: Graph, actions: PanelActions): Node[] {
   if (s.current_network_id) {
     api.remoteHosts(s.current_network_id, 50).then((hosts) => {
       list.replaceChildren(...(hosts.length
-        ? hosts.map((r) => h("li", {},
+        ? [ownerSummary(hosts.map((r) => r.owner)), ...hosts.map((r) => h("li", {},
           h("time", {}, `${ago(r.last_seen)} · ${r.services.map(portLabel).join(", ")}`),
-          r.hostname ? h("span", {}, r.hostname, " ", mono(r.ip)) : mono(r.ip)))
+          r.hostname ? h("span", {}, r.hostname, " ", mono(r.ip)) : mono(r.ip),
+          r.owner ? h("span", { class: "note" }, ` ${ownerLabel(r.owner)}`) : null))]
         : [h("li", { class: "note" }, "None yet on this network.")]));
     }).catch(() => list.replaceChildren(h("li", { class: "note" }, "Could not load hosts.")));
   } else {

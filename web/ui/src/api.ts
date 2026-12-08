@@ -54,6 +54,8 @@ export interface Network {
   public_ip?: string;
   nat?: NatKind;
   public_ip_at: string;
+  /** Who owns the router's public address: usually the internet provider. */
+  public_owner?: Owner;
   devices: Device[];
 }
 
@@ -72,6 +74,7 @@ export interface Resolver {
   ip: string;
   kind: AddressKind;
   gateway?: boolean;
+  owner?: Owner;
 }
 
 export interface Tunnel {
@@ -131,11 +134,27 @@ export interface Status {
   record_connections: boolean;
 }
 
+/** Who owns a public address (from the offline address-owner database). */
+export interface Owner {
+  asn: number;
+  name: string;
+  country?: string;
+}
+
+/** "CLOUDFLARENET - Cloudflare, Inc." → "Cloudflare, Inc. (AS13335)". */
+export function ownerLabel(o: Owner | undefined | null): string {
+  if (!o) return "";
+  const dash = o.name.indexOf(" - ");
+  const name = dash > 0 ? o.name.slice(dash + 3) : o.name;
+  return `${name} (AS${o.asn}${o.country ? `, ${o.country}` : ""})`;
+}
+
 export interface PathHop {
   hop: number;
   /** "" when this hop didn't answer. */
   ip: string;
   rtt_ms: number;
+  owner?: Owner;
 }
 
 export interface RoutePath {
@@ -155,6 +174,7 @@ export interface RemoteHost {
   first_seen: string;
   last_seen: string;
   seen_count: number;
+  owner?: Owner;
 }
 
 const portNames: Record<string, string> = {
