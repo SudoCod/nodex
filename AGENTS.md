@@ -33,6 +33,7 @@ internal/
   ssdp/               Search() (one M-SEARCH), Describe() (safe fetch of a device's UPnP XML),
                       ExternalIP() (one SOAP request asking the router for its public address)
   netbios/            Query(): one unicast Node Status packet to a host's UDP 137, reads its name
+  conns/              reads this computer's TCP connection table (/proc/net/tcp, `netstat -an`)
   upstream/           DNS server and interface classification, NAT type (local data only)
   engine/             refresh loop, background sweep (sweep.go), live event hub
   classify/           device type and connection guesses

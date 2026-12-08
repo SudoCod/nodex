@@ -127,6 +127,36 @@ export interface Status {
   last_error?: string;
   /** null until the agreement is accepted. */
   upstream: Upstream | null;
+  /** The user chose to record the internet hosts this computer talks to. */
+  record_connections: boolean;
+}
+
+export interface RemoteHost {
+  id: number;
+  network_id: number;
+  ip: string;
+  hostname: string;
+  /** Remote ports this computer connected to ("443"), or "in:22" for connections to this computer. */
+  services: string[];
+  first_seen: string;
+  last_seen: string;
+  seen_count: number;
+}
+
+const portNames: Record<string, string> = {
+  "21": "FTP", "22": "SSH", "25": "SMTP", "53": "DNS", "80": "HTTP", "110": "POP3", "143": "IMAP",
+  "443": "HTTPS", "465": "SMTP (TLS)", "587": "SMTP", "853": "DNS over TLS", "993": "IMAP (TLS)",
+  "995": "POP3 (TLS)", "1194": "OpenVPN", "3389": "Remote Desktop", "5222": "XMPP", "5228": "Google push",
+  "5223": "Apple push", "8080": "HTTP", "8443": "HTTPS",
+};
+
+/** "443" → "HTTPS"; "in:22" → "SSH to this computer". */
+export function portLabel(s: string): string {
+  if (s.startsWith("in:")) {
+    const p = s.slice(3);
+    return `${portNames[p] ?? `port ${p}`} to this computer`;
+  }
+  return portNames[s] ?? `port ${s}`;
 }
 
 export interface Graph {
@@ -187,6 +217,10 @@ export const api = {
   withdraw: () => request<Consent>("/api/consent", { method: "DELETE" }),
   setMode: (networkId: number, mode: Exclude<NetworkMode, "">, authorized: boolean) =>
     request<Network>(`/api/networks/${networkId}/mode`, { method: "PUT", body: JSON.stringify({ mode, authorized }) }),
+  remoteHosts: (networkId: number, limit = 100) =>
+    request<RemoteHost[]>(`/api/networks/${networkId}/remote-hosts?limit=${limit}`),
+  setRecordConnections: (enabled: boolean) =>
+    request<{ enabled: boolean }>("/api/settings/record-connections", { method: "PUT", body: JSON.stringify({ enabled }) }),
   forget: (networkId: number) => request<void>(`/api/networks/${networkId}`, { method: "DELETE" }),
   rename: (networkId: number, name: string) =>
     request<Network>(`/api/networks/${networkId}`, { method: "PATCH", body: JSON.stringify({ name }) }),

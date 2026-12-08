@@ -213,3 +213,52 @@ func TestPublicIP(t *testing.T) {
 		t.Errorf("unknown network: %v", err)
 	}
 }
+
+func TestRemoteHosts(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	n, _, _ := s.UpsertNetwork(ctx, NetworkObservation{Fingerprint: "a", Subnet: "192.168.1.0/24", GatewayIP: "192.168.1.1"}, time.UnixMilli(1000))
+	m, _, _ := s.UpsertNetwork(ctx, NetworkObservation{Fingerprint: "b", Subnet: "192.168.2.0/24", GatewayIP: "192.168.2.1"}, time.UnixMilli(1000))
+
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.UpsertRemoteHost(ctx, n.ID, "203.0.113.77", "www.example.com", []string{"443"}, time.UnixMilli(2000)))
+	must(s.UpsertRemoteHost(ctx, n.ID, "203.0.113.77", "", []string{"80", "443"}, time.UnixMilli(3000)))
+	must(s.UpsertRemoteHost(ctx, n.ID, "198.51.100.5", "", []string{"in:22"}, time.UnixMilli(2500)))
+	must(s.UpsertRemoteHost(ctx, m.ID, "203.0.113.77", "", []string{"443"}, time.UnixMilli(2000)))
+
+	hosts, err := s.ListRemoteHosts(ctx, n.ID, 10)
+	must(err)
+	if len(hosts) != 2 {
+		t.Fatalf("got %+v", hosts)
+	}
+	h := hosts[0]
+	if h.IP != "203.0.113.77" || h.Hostname != "www.example.com" || h.SeenCount != 2 ||
+		len(h.Services) != 2 || h.Services[0] != "443" || h.Services[1] != "80" || !h.LastSeen.Equal(time.UnixMilli(3000)) {
+		t.Errorf("merged host: %+v", h)
+	}
+
+	// Pruning: drop hosts not seen since 2600, and keep at most 1 per network.
+	must(s.PruneRemoteHosts(ctx, time.UnixMilli(2600), 1))
+	if hosts, _ := s.ListRemoteHosts(ctx, n.ID, 10); len(hosts) != 1 || hosts[0].IP != "203.0.113.77" {
+		t.Errorf("after prune: %+v", hosts)
+	}
+	if hosts, _ := s.ListRemoteHosts(ctx, m.ID, 10); len(hosts) != 0 {
+		t.Errorf("stale host on other network kept: %+v", hosts)
+	}
+
+	// "Don't monitor" removes them, "Forget network" too (cascade).
+	must(s.UpsertRemoteHost(ctx, m.ID, "203.0.113.77", "", nil, time.UnixMilli(4000)))
+	must(s.DeleteDevices(ctx, n.ID))
+	if hosts, _ := s.ListRemoteHosts(ctx, n.ID, 10); len(hosts) != 0 {
+		t.Errorf("DeleteDevices kept remote hosts: %+v", hosts)
+	}
+	must(s.DeleteNetwork(ctx, m.ID))
+	if hosts, _ := s.ListRemoteHosts(ctx, m.ID, 10); len(hosts) != 0 {
+		t.Errorf("DeleteNetwork kept remote hosts: %+v", hosts)
+	}
+}

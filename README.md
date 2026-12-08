@@ -203,6 +203,11 @@ Nodex learns networks **slowly** and never floods them.
   everything else in the reply.
 - **Hostnames** are looked up once per device, at most two queries at a time, and cached for
   6 hours.
+- **Internet hosts this computer talks to** are recorded only if you turn this on in the Internet
+  panel (off by default). Nodex then reads this computer's own connection table (like `netstat`)
+  at each refresh, which sends nothing. On active networks it also looks up the hosts' names with
+  reverse DNS: at most 32 new names per refresh, cached like device names. Hosts not seen for 30
+  days are deleted, at most 500 are kept per network, and turning the option off deletes them all.
 - **Scan** in the dashboard reads the ARP table now and starts a pass if none is running. It's
   rate-limited like everything else.
 
@@ -254,6 +259,8 @@ Set `NODEX_URL` to point the dev server at an agent elsewhere.
 | `DELETE /api/consent`                | Withdraw the agreement (stops discovery) |
 | `GET /api/networks/{id}/devices`     | Devices on a network                |
 | `GET /api/networks/{id}/events`      | Change history (`?limit=`)          |
+| `GET /api/networks/{id}/remote-hosts` | Internet hosts this computer talked to on that network (`?limit=`) |
+| `PUT /api/settings/record-connections` | Record remote hosts: `{"enabled": true\|false}`; `false` deletes them |
 | `POST /api/scan`                     | Start a scan now                    |
 | `GET /api/stream`                    | Live updates (Server-Sent Events)   |
 
@@ -288,7 +295,7 @@ version works without elevated privileges.
 - [x] NetBIOS names (Windows PCs, Samba servers, NAS boxes)
 - [x] Internet side, part 1: DNS servers, VPN / Tailscale / virtual interfaces, the router's
   public address and NAT type
-- [ ] Internet side, part 2: remote hosts this computer talks to (from the OS connection table, opt-in)
+- [x] Internet side, part 2: remote hosts this computer talks to (from the OS connection table, opt-in)
 - [ ] Internet side, part 3: the path to the internet (traceroute to the provider)
 - [ ] Internet side, part 4: who owns each public address (offline ASN database)
 - [ ] Port scan and banner grabbing for services

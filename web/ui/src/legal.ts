@@ -2,7 +2,7 @@
 // internal/policy/policy.go: when you change what users agree to, bump both,
 // and every user is asked to accept again before Nodex resumes.
 
-export const POLICY_VERSION = "2026-12-08.4";
+export const POLICY_VERSION = "2026-12-08.5";
 
 export interface LegalSection {
   id: string;
@@ -43,9 +43,10 @@ export const sections: LegalSection[] = [
     summary: "Everything stays on this computer. Device details can be personal data, so handle them with care.",
     body: [
       "What Nodex records: for each network you allow, its name, Wi-Fi name (SSID), address range, gateway and DNS servers, and, in active mode, the public internet address its router reports; and for each device seen on it, its IP and MAC address, vendor, hostname, and when it was first and last seen.",
+      "Only if you turn it on (it is off by default): the internet hosts this computer talks to while on each network you allow, read from this computer's own connection table: their address, name, the ports used, and when. This is close to a record of where you go online. Hosts not seen for 30 days are deleted, at most 500 are kept per network, and turning the option off deletes them all.",
       "Where it is kept: only in a local database in Nodex's data folder on this computer. Nodex has no accounts, analytics or telemetry, and never uploads what it learns. The only outbound request besides discovery is downloading the public IEEE vendor list about once a month.",
       "Your responsibility: MAC addresses, hostnames and presence information can identify people and are personal data in many jurisdictions (for example under the GDPR). Only collect what you have a legitimate reason to collect, keep the data secure, and delete it when you no longer need it.",
-      "Your controls: choose \"Don't monitor\" for a network to delete its devices and stop recording, use \"Forget network\" to delete everything about it, or withdraw your agreement to stop all discovery. Deleting Nodex's data folder removes everything.",
+      "Your controls: choose \"Don't monitor\" for a network to delete its devices (and any recorded internet hosts) and stop recording, use \"Forget network\" to delete everything about it, or withdraw your agreement to stop all discovery. Deleting Nodex's data folder removes everything.",
     ],
   },
   {

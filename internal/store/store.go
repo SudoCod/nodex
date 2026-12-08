@@ -167,6 +167,20 @@ var migrations = []string{
 	`ALTER TABLE networks ADD COLUMN public_ip TEXT NOT NULL DEFAULT '';
 	ALTER TABLE networks ADD COLUMN nat TEXT NOT NULL DEFAULT '';
 	ALTER TABLE networks ADD COLUMN public_ip_at INTEGER NOT NULL DEFAULT 0;`,
+
+	// 5: remote hosts this computer talked to while on a network (opt-in).
+	`CREATE TABLE remote_hosts (
+		id         INTEGER PRIMARY KEY,
+		network_id INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+		ip         TEXT    NOT NULL,
+		hostname   TEXT    NOT NULL DEFAULT '',
+		services   TEXT    NOT NULL DEFAULT '',
+		first_seen INTEGER NOT NULL,
+		last_seen  INTEGER NOT NULL,
+		seen_count INTEGER NOT NULL DEFAULT 0,
+		UNIQUE (network_id, ip)
+	);
+	CREATE INDEX remote_hosts_network_seen ON remote_hosts (network_id, last_seen DESC);`,
 }
 
 func (s *Store) migrate() error {
@@ -345,10 +359,13 @@ func (s *Store) DeleteNetwork(ctx context.Context, id int64) error {
 	return nil
 }
 
-// DeleteDevices removes all devices (and their events) of a network, keeping
+// DeleteDevices removes all devices (and their events) and remote hosts of a network, keeping
 // the network and the user's decision about it.
 func (s *Store) DeleteDevices(ctx context.Context, networkID int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE network_id = ?`, networkID)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE network_id = ?`, networkID); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM remote_hosts WHERE network_id = ?`, networkID)
 	return err
 }
 
@@ -371,6 +388,100 @@ func (s *Store) SetPublicIP(ctx context.Context, networkID int64, ip, nat string
 // ClearPublicIP forgets what was learned about a network's internet side.
 func (s *Store) ClearPublicIP(ctx context.Context, networkID int64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE networks SET public_ip = '', nat = '', public_ip_at = 0 WHERE id = ?`, networkID)
+	return err
+}
+
+// RemoteHost is an internet host this computer talked to while on a
+// network.
+type RemoteHost struct {
+	ID        int64     `json:"id"`
+	NetworkID int64     `json:"network_id"`
+	IP        string    `json:"ip"`
+	Hostname  string    `json:"hostname"`
+	Services  []string  `json:"services"` // e.g. "443", or "in:22" for connections to this computer
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+	SeenCount int64     `json:"seen_count"`
+}
+
+// maxHostServices bounds how many ports are kept per remote host.
+const maxHostServices = 16
+
+// UpsertRemoteHost records that this computer was connected to ip. Services
+// are added to those seen before; a hostname is only overwritten with a
+// non-empty one.
+func (s *Store) UpsertRemoteHost(ctx context.Context, networkID int64, ip, hostname string, services []string, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var prev string
+	err = tx.QueryRowContext(ctx, `SELECT services FROM remote_hosts WHERE network_id = ? AND ip = ?`, networkID, ip).Scan(&prev)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	merged := splitList(prev)
+	seen := map[string]bool{}
+	for _, v := range merged {
+		seen[v] = true
+	}
+	for _, v := range services {
+		if !seen[v] && len(merged) < maxHostServices {
+			seen[v] = true
+			merged = append(merged, v)
+		}
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO remote_hosts (network_id, ip, hostname, services, first_seen, last_seen, seen_count)
+		VALUES (?, ?, ?, ?, ?, ?, 1)
+		ON CONFLICT (network_id, ip) DO UPDATE SET
+			hostname = CASE WHEN excluded.hostname <> '' THEN excluded.hostname ELSE hostname END,
+			services = excluded.services, last_seen = excluded.last_seen, seen_count = seen_count + 1`,
+		networkID, ip, hostname, strings.Join(merged, ","), ms(at), ms(at))
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ListRemoteHosts returns a network's remote hosts, most recently seen first.
+func (s *Store) ListRemoteHosts(ctx context.Context, networkID int64, limit int) ([]RemoteHost, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, network_id, ip, hostname, services, first_seen, last_seen, seen_count
+		FROM remote_hosts WHERE network_id = ? ORDER BY last_seen DESC, seen_count DESC LIMIT ?`, networkID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RemoteHost{}
+	for rows.Next() {
+		var h RemoteHost
+		var services string
+		var first, last int64
+		if err := rows.Scan(&h.ID, &h.NetworkID, &h.IP, &h.Hostname, &services, &first, &last, &h.SeenCount); err != nil {
+			return nil, err
+		}
+		h.Services, h.FirstSeen, h.LastSeen = splitList(services), fromMS(first), fromMS(last)
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// PruneRemoteHosts deletes hosts last seen before cutoff, and beyond the
+// keep most recently seen per network.
+func (s *Store) PruneRemoteHosts(ctx context.Context, cutoff time.Time, keep int) error {
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM remote_hosts WHERE last_seen < ? OR id IN (
+			SELECT id FROM (
+				SELECT id, ROW_NUMBER() OVER (PARTITION BY network_id ORDER BY last_seen DESC) AS rank FROM remote_hosts
+			) WHERE rank > ?)`, ms(cutoff), keep)
+	return err
+}
+
+// DeleteAllRemoteHosts forgets every recorded remote host.
+func (s *Store) DeleteAllRemoteHosts(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM remote_hosts`)
 	return err
 }
 
