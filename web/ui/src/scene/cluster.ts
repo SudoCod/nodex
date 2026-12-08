@@ -88,7 +88,7 @@ export class Cluster {
         this.platform.dispose();
       }
       this.radius = layout.radius;
-      this.platform = platform(this.radius);
+      this.platform = platform(this.radius, network.remote ? colors.global : colors.local);
       this.platform.top.userData = { kind: "network", networkId: network.id };
       this.group.add(this.platform.group);
     }
@@ -152,6 +152,7 @@ export class Cluster {
         : `${network.subnet} · ${online}/${network.devices.length} online${network.mode === "passive" ? " · passive" : ""}`;
     this.labelEl.append(name, meta);
     this.labelEl.classList.toggle("current", current);
+    this.labelEl.classList.toggle("global", !!network.remote);
   }
 
   /** Direction pointing away from the globe (world origin), in the XZ plane. */

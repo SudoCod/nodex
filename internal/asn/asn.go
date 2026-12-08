@@ -302,3 +302,79 @@ func FromTSV(r io.Reader) (*DB, error) {
 	d.set(t)
 	return d, nil
 }
+
+// Company is the organisation behind a network, without the network's
+// own handle: "GOOGLE-CLOUD-PLATFORM - Google LLC" → "Google LLC",
+// "AKAMAI-ASN1 Akamai International B.V." → "Akamai International B.V.".
+func (o Owner) Company() string {
+	name := strings.TrimSpace(o.Name)
+	if i := strings.Index(name, " - "); i > 0 {
+		return strings.TrimSpace(name[i+3:])
+	}
+	// A leading all-caps handle followed by the company name.
+	if i := strings.IndexByte(name, ' '); i > 0 && isHandle(name[:i]) && i+1 < len(name) {
+		return strings.TrimSpace(name[i+1:])
+	}
+	return name
+}
+
+// isHandle reports whether s looks like a network handle rather than a
+// word of a company name: all caps ("AKAMAI-ASN1"), or hyphenated and
+// ending in a network marker ("Etisalat-AS", "Example-NET").
+func isHandle(s string) bool {
+	upper, letters := 0, 0
+	for _, r := range s {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			upper++
+			letters++
+		case r >= 'a' && r <= 'z':
+			letters++
+		case r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+	if letters == 0 {
+		return false
+	}
+	if upper == letters {
+		return len(s) > 1 && (strings.ContainsAny(s, "-_0123456789") || len(s) > 3)
+	}
+	l := strings.ToLower(s)
+	for _, suffix := range []string{"-as", "-asn", "-net", "-ap", "-backbone"} {
+		if strings.HasSuffix(l, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// legalSuffixes are dropped when comparing company names, so "Amazon.com,
+// Inc." and "Amazon.com Inc" are the same company.
+var legalSuffixes = map[string]bool{
+	"inc": true, "llc": true, "ltd": true, "limited": true, "corp": true, "corporation": true, "co": true,
+	"bv": true, "gmbh": true, "plc": true, "sa": true, "ag": true, "pbc": true, "lp": true, "llp": true,
+	"pte": true, "pty": true, "srl": true, "sas": true, "ab": true, "oy": true, "as": true, "nv": true,
+}
+
+// CompanyKey is a normalised company name for grouping networks of the
+// same organisation.
+func (o Owner) CompanyKey() string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(o.Company()) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r > 127:
+			b.WriteRune(r)
+		case r == '.':
+			// "B.V." → "bv", "Amazon.com" → "amazoncom"
+		default:
+			b.WriteByte(' ')
+		}
+	}
+	words := strings.Fields(b.String())
+	for len(words) > 1 && legalSuffixes[words[len(words)-1]] {
+		words = words[:len(words)-1]
+	}
+	return strings.Join(words, " ")
+}

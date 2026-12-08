@@ -179,6 +179,8 @@ export interface RemoteHostInfo {
   /** Routers (in order) on the learned route to this host. */
   route?: string[];
   networks: number[];
+  /** The company network (AS) this address belongs to. */
+  network?: Owner;
   product?: string;
   uses?: string[];
   place?: Place;
@@ -203,7 +205,12 @@ export interface RemoteMap {
 /** An organisation's network and the hosts of it Nodex knows. */
 export interface RemoteNetwork {
   key: string;
+  /** The company, e.g. "Google LLC"; one platform per company. */
+  company?: string;
+  /** The company's network with the most known hosts. */
   owner?: Owner;
+  /** All of the company's networks (AS numbers) seen. */
+  networks?: Owner[];
   hosts: RemoteHostInfo[];
 }
 

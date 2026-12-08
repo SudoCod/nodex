@@ -29,7 +29,14 @@ function handle(name: string): string {
 }
 
 export function orgName(g: RemoteNetwork): string {
-  return g.owner ? ownerName(g.owner) : "Unidentified networks";
+  return g.company || (g.owner ? ownerName(g.owner) : "Unidentified networks");
+}
+
+/** "AS15169, AS396982" (or "AS15169 and 3 more"). */
+export function asList(g: RemoteNetwork): string {
+  const nets = g.networks ?? (g.owner ? [g.owner] : []);
+  if (nets.length <= 3) return nets.map((n) => `AS${n.asn}`).join(", ");
+  return `${nets.slice(0, 2).map((n) => `AS${n.asn}`).join(", ")} and ${nets.length - 2} more`;
 }
 
 /** One-line description of a host: its role, or what it is and where. */
@@ -58,7 +65,7 @@ export function remoteToNetwork(g: RemoteNetwork): Network {
   });
   const edge = base({
     id: 0, is_gateway: true, type: "router", type_label: "Network edge", name: `${orgName(g)} edge`,
-    ip: g.owner ? `AS${g.owner.asn}` : "", online: g.hosts.some((h) => h.online),
+    ip: asList(g), online: g.hosts.some((h) => h.online),
   });
   const devices = [edge, ...g.hosts.map((h) => base({
     id: hostId(h.ip), ip: h.ip, hostname: h.hostname ?? "", name: hostTitle(h), type: hostType(h),
@@ -72,7 +79,7 @@ export function remoteToNetwork(g: RemoteNetwork): Network {
     id, fingerprint: g.key, name: orgName(g), ssid: "", subnet: "", gateway_ip: "", gateway_mac: "", dns: [],
     first_seen: now, last_seen: now, scan_count: 0, device_count: devices.length, mode: "active", mode_set_at: now,
     authorized: false, public_ip_at: "", upstream_mode: "passive", upstream_mode_set_at: "", devices, remote: g,
-    meta: [g.owner ? `AS${g.owner.asn} ${handle(g.owner.name)}`.trim() : "", country, `${online}/${g.hosts.length} in use`].filter(Boolean).join(" · "),
+    meta: [(g.networks?.length ?? 0) > 1 ? asList(g) : g.owner ? `AS${g.owner.asn} ${handle(g.owner.name)}`.trim() : "", country, `${online}/${g.hosts.length} in use`].filter(Boolean).join(" · "),
   };
 }
 

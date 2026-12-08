@@ -184,17 +184,17 @@ export function unknownLink(from: THREE.Vector3, to: THREE.Vector3): Link {
 }
 
 /** An arcing beam from a gateway up to the internet globe. */
-export function uplink(from: THREE.Vector3, to: THREE.Vector3, current: boolean): Link {
+export function uplink(from: THREE.Vector3, to: THREE.Vector3, current: boolean, color: number = colors.local): Link {
   const mid = from.clone().lerp(to, 0.5);
   mid.y += from.distanceTo(to) * 0.25;
   const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
   const geo = new THREE.TubeGeometry(curve, 80, current ? 0.07 : 0.045, 8, false);
   const mat = new THREE.MeshBasicMaterial({
-    color: colors.uplink, transparent: true, opacity: current ? 0.55 : 0.18,
+    color, transparent: true, opacity: current ? 0.55 : 0.18,
     blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   });
   const tube = new THREE.Mesh(geo, mat);
-  const packets = new Packets(curve, colors.uplink, current ? 6 : 2, 0.08, current ? 1.8 : 1.2);
+  const packets = new Packets(curve, color, current ? 6 : 2, 0.08, current ? 1.8 : 1.2);
   packets.group.visible = current;
   const group = new THREE.Group();
   group.add(tube, packets.group);

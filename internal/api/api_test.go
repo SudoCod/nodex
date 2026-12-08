@@ -323,7 +323,8 @@ func TestRemoteNetworks(t *testing.T) {
 	ctx := t.Context()
 	db, _ := asn.FromTSV(strings.NewReader(
 		"198.51.100.0\t198.51.100.255\t64500\tGB\tEXAMPLE-ISP Example ISP\n" +
-			"203.0.113.0\t203.0.113.255\t64501\tUS\tEXAMPLE-CLOUD - Example Cloud, Inc.\n"))
+			"203.0.113.0\t203.0.113.127\t64501\tUS\tEXAMPLE-CLOUD - Example Cloud, Inc.\n" +
+			"203.0.113.128\t203.0.113.255\t64502\tUS\tEXAMPLE-CLOUD-PLATFORM - Example Cloud Inc\n"))
 	s.SetOwners(db)
 	n, _, _ := s.store.UpsertNetwork(ctx, store.NetworkObservation{Fingerprint: "f", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
 	_, _ = s.store.SetPublicIP(ctx, n.ID, "198.51.100.7", "", time.Now())
@@ -332,6 +333,7 @@ func TestRemoteNetworks(t *testing.T) {
 	}})
 	_ = s.store.UpsertRemoteHost(ctx, n.ID, "203.0.113.20", "lhr48s27-in-f14.1e100.net", []string{"443"}, time.Now())
 	_ = s.store.UpsertRemoteHost(ctx, n.ID, "192.0.2.9", "", []string{"443"}, time.Now().Add(-time.Hour))
+	_ = s.store.UpsertRemoteHost(ctx, n.ID, "203.0.113.200", "", []string{"443"}, time.Now()) // the same company's other network
 
 	_ = s.store.SaveRoute(ctx, n.ID, store.Route{Dest: "203.0.113.20", Reached: true, At: time.Now(), Hops: []store.PathHop{
 		{Hop: 1, IP: "10.0.0.1"}, {Hop: 2}, {Hop: 3, IP: "198.51.100.9", RTTms: 6}, {Hop: 4, IP: "203.0.113.20"},
@@ -356,7 +358,7 @@ func TestRemoteNetworks(t *testing.T) {
 	for _, g := range groups {
 		byKey[g.Key] = g
 	}
-	isp := byKey["as:64500"]
+	isp := byKey["org:example isp"]
 	// Public address, the private provider hop (CGNAT), the public hop and
 	// the learned router; not the gateway.
 	if len(isp.Hosts) != 4 || isp.Hosts[0].Hop != 2 || isp.Hosts[1].Hop != 3 {
@@ -367,9 +369,15 @@ func TestRemoteNetworks(t *testing.T) {
 			t.Errorf("learned router not placed from its name: %+v", h)
 		}
 	}
-	cloud := byKey["as:64501"]
-	if len(cloud.Hosts) != 2 {
-		t.Fatalf("cloud group: %+v", cloud.Hosts)
+	// Both of the company's networks share one platform.
+	cloud := byKey["org:example cloud"]
+	if len(cloud.Hosts) != 3 || len(cloud.Networks) != 2 || cloud.Company != "Example Cloud, Inc." {
+		t.Fatalf("cloud group: %+v", cloud)
+	}
+	for _, h := range cloud.Hosts {
+		if h.IP == "203.0.113.200" && (h.Network == nil || h.Network.ASN != 64502) {
+			t.Errorf("host keeps its own network: %+v", h.Network)
+		}
 	}
 	var web RemoteHostView
 	for _, h := range cloud.Hosts {

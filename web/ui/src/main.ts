@@ -199,6 +199,9 @@ function renderLegend(): void {
   const present = new Set(graph?.networks.flatMap((n) => n.devices.map((d) => d.type)) ?? []);
   const types = (["router", ...typeOrder] as const).filter((t) => present.has(t));
   el.replaceChildren(
+    h("h4", {}, "Networks"),
+    h("div", { class: "item" }, h("span", { class: "area", style: `color:${hex(colors.local)}` }), "Local network"),
+    h("div", { class: "item" }, h("span", { class: "area", style: `color:${hex(colors.global)}` }), "Beyond the gateway"),
     h("h4", {}, types.length ? "Devices" : "Connections"),
     ...types.map((t) => h("div", { class: "item" },
       h("span", { class: "sw", style: `background:${hex(typeColor[t])};color:${hex(typeColor[t])}` }), typeName[t])),

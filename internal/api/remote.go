@@ -24,6 +24,8 @@ type RemoteHostView struct {
 	Route    []string `json:"route,omitempty"`
 	RTTms    float64  `json:"rtt_ms,omitempty"`
 	Networks []int64  `json:"networks"` // local networks it was seen from
+	// Network is the company network (AS) the address belongs to.
+	Network *asn.Owner `json:"network,omitempty"`
 	identify.Info
 	FirstSeen time.Time `json:"first_seen"`
 	LastSeen  time.Time `json:"last_seen"`
@@ -34,9 +36,13 @@ type RemoteHostView struct {
 // RemoteNetworkView is an organisation's network (autonomous system) and
 // the hosts of it that Nodex knows.
 type RemoteNetworkView struct {
-	Key   string           `json:"key"` // "as:13335", or "unknown"
-	Owner *asn.Owner       `json:"owner,omitempty"`
-	Hosts []RemoteHostView `json:"hosts"`
+	Key     string `json:"key"`               // "org:<company>", or "unknown"
+	Company string `json:"company,omitempty"` // e.g. "Google LLC"
+	// Owner is the company's network with the most known hosts.
+	Owner *asn.Owner `json:"owner,omitempty"`
+	// Networks are all of the company's networks (AS numbers) seen, most hosts first.
+	Networks []asn.Owner      `json:"networks,omitempty"`
+	Hosts    []RemoteHostView `json:"hosts"`
 }
 
 // RemoteLink is a step between two consecutive routers (or this network's
@@ -215,21 +221,50 @@ func (s *Server) remoteNetworks(w http.ResponseWriter, r *http.Request) {
 			h.Online = true
 		}
 		owner := s.owner(h.IP)
-		key := "unknown"
-		switch {
-		case owner != nil:
-			key = fmt.Sprintf("as:%d", owner.ASN)
-		case providerOf[h.IP] != nil && isPrivate(h.IP):
+		if owner == nil && providerOf[h.IP] != nil && isPrivate(h.IP) {
 			// Private addresses on the route belong to the provider's network.
 			owner = providerOf[h.IP]
-			key = fmt.Sprintf("as:%d", owner.ASN)
+		}
+		// One platform per company, whatever number of networks it runs.
+		key := "unknown"
+		if owner != nil {
+			key = "org:" + owner.CompanyKey()
+			h.Network = owner
 		}
 		g := groups[key]
 		if g == nil {
-			g = &RemoteNetworkView{Key: key, Owner: owner}
+			g = &RemoteNetworkView{Key: key}
+			if owner != nil {
+				g.Company = owner.Company()
+			}
 			groups[key] = g
 		}
 		g.Hosts = append(g.Hosts, *h)
+	}
+	for _, g := range groups {
+		counts := map[uint32]int{}
+		byASN := map[uint32]asn.Owner{}
+		for _, h := range g.Hosts {
+			if h.Network != nil {
+				counts[h.Network.ASN]++
+				byASN[h.Network.ASN] = *h.Network
+			}
+		}
+		for _, o := range byASN {
+			g.Networks = append(g.Networks, o)
+		}
+		sort.Slice(g.Networks, func(i, j int) bool {
+			a, b := g.Networks[i], g.Networks[j]
+			if counts[a.ASN] != counts[b.ASN] {
+				return counts[a.ASN] > counts[b.ASN]
+			}
+			return a.ASN < b.ASN
+		})
+		if len(g.Networks) > 0 {
+			primary := g.Networks[0]
+			g.Owner = &primary
+			g.Company = primary.Company() // the name its main network uses
+		}
 	}
 	out := make([]RemoteNetworkView, 0, len(groups))
 	for _, g := range groups {

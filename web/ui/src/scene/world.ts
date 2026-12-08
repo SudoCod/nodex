@@ -302,7 +302,7 @@ export class World {
       if (!from) continue;
       const to = globeCentre.clone().add(from.clone().sub(globeCentre).normalize().multiplyScalar(this.globe.radius));
       const active = cluster.id < 0 ? cluster.network.devices.some((d) => d.online && !d.is_gateway) : cluster.current;
-      const link = uplink(from, to, active);
+      const link = uplink(from, to, active, cluster.id < 0 ? colors.global : colors.local);
       this.uplinks.push(link);
       this.scene.add(link.object);
     }

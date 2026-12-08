@@ -92,3 +92,30 @@ func TestReadFile(t *testing.T) {
 		t.Fatalf("got %+v, %v", tab, err)
 	}
 }
+
+func TestCompany(t *testing.T) {
+	tests := []struct{ name, company, key string }{
+		{"GOOGLE - Google LLC", "Google LLC", "google"},
+		{"GOOGLE-CLOUD-PLATFORM - Google LLC", "Google LLC", "google"},
+		{"AMAZON-02 - Amazon.com, Inc.", "Amazon.com, Inc.", "amazoncom"},
+		{"AMAZON-AES - Amazon.com Inc", "Amazon.com Inc", "amazoncom"},
+		{"AKAMAI-ASN1 Akamai International B.V.", "Akamai International B.V.", "akamai international"},
+		{"MICROSOFT-CORP-MSN-AS-BLOCK - Microsoft Corporation", "Microsoft Corporation", "microsoft"},
+		{"CLOUDFLARENET - Cloudflare, Inc.", "Cloudflare, Inc.", "cloudflare"},
+		{"Example Networks Ltd", "Example Networks Ltd", "example networks"},
+		{"EXAMPLE-ISP Example ISP", "Example ISP", "example isp"},
+		{"Etisalat-AS EMIRATES TELECOMMUNICATIONS GROUP COMPANY (ETISALAT GROUP) PJSC", "EMIRATES TELECOMMUNICATIONS GROUP COMPANY (ETISALAT GROUP) PJSC", "emirates telecommunications group company etisalat group pjsc"},
+		{"EMIRATES-INTERNET - EMIRATES TELECOMMUNICATIONS GROUP COMPANY (ETISALAT GROUP) PJSC", "EMIRATES TELECOMMUNICATIONS GROUP COMPANY (ETISALAT GROUP) PJSC", "emirates telecommunications group company etisalat group pjsc"},
+		{"Jean-Pierre Networks", "Jean-Pierre Networks", "jean pierre networks"}, // a hyphenated word is not a handle
+		{"IBM Cloud", "IBM Cloud", "ibm cloud"},                                  // a short all-caps word is not a handle
+	}
+	for _, tt := range tests {
+		o := Owner{Name: tt.name}
+		if got := o.Company(); got != tt.company {
+			t.Errorf("Company(%q) = %q, want %q", tt.name, got, tt.company)
+		}
+		if got := o.CompanyKey(); got != tt.key {
+			t.Errorf("CompanyKey(%q) = %q, want %q", tt.name, got, tt.key)
+		}
+	}
+}

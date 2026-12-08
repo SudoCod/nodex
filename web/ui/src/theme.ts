@@ -49,6 +49,10 @@ export const colors = {
   wired: 0xffc069,
   unknownLink: 0x7c8599,
   uplink: 0x38e1ff,
+  // The two sides of the map: your local networks, and everything beyond
+  // the gateway (organisations' networks on the internet).
+  local: 0x38e1ff,
+  global: 0xff5fa2,
   // Beyond the gateway: routers on the route, DNS servers, remote networks.
   hop: 0x7cf0c8,
   dns: 0xb48cff,

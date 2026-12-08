@@ -2,7 +2,7 @@
 import { api, countryName, displayName, isOnline, isSet, natLabel, ownerLabel, portLabel, serviceLabel, type Owner, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
-import { findRemoteHost, hostTitle } from "./remote";
+import { asList, findRemoteHost, hostTitle } from "./remote";
 import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
 
 export interface PanelActions {
@@ -399,14 +399,16 @@ export function remoteNetworkPanel(n: Network, graph: Graph): HTMLElement {
   const localNames = [...new Set(hosts.flatMap((x) => x.networks))]
     .map((id) => graph.networks.find((l) => l.id === id)?.name).filter(Boolean) as string[];
   return h("div", {},
-    kind("Network beyond the gateway", colors.remote),
+    kind("Network beyond the gateway", colors.global),
     h("h2", {}, n.name),
-    h("div", { class: "sub" }, g.owner ? `AS${g.owner.asn}${g.owner.country ? ` · registered in ${countryName(g.owner.country)}` : ""}` : "Addresses not in the owner database"),
+    h("div", { class: "sub" }, g.owner ? `${asList(g)}${g.owner.country ? ` · registered in ${countryName(g.owner.country)}` : ""}` : "Addresses not in the owner database"),
     h("div", { class: "pills" },
       h("span", { class: "pill online" }, h("span", { class: "dot" }), `${online} in use`),
       h("span", { class: "pill" }, `${hosts.length} known host${hosts.length === 1 ? "" : "s"}`)),
     facts([
-      ["Owner", g.owner ? mono(g.owner.name) : null],
+      ["Networks", (g.networks?.length ?? 0) > 0
+        ? h("div", {}, ...g.networks!.map((o) => h("div", {}, mono(`AS${o.asn}`), ` ${o.name}`)))
+        : null],
       ["Role for you", roles.length ? roles.join(", ") : null],
       ["Services", products.length ? products.join(", ") : null],
       ["Locations", cities.length ? cities.join("; ") : null],
@@ -424,7 +426,6 @@ export function remoteNetworkPanel(n: Network, graph: Graph): HTMLElement {
 
 /** One host beyond the gateway. */
 export function remoteHostPanel(n: Network, deviceId: number, graph: Graph, all: Network[] = []): HTMLElement | null {
-  const g = n.remote!;
   if (deviceId === 0) return remoteNetworkPanel(n, graph);
   const x = findRemoteHost(n, deviceId);
   if (!x) return null;
@@ -432,7 +433,7 @@ export function remoteHostPanel(n: Network, deviceId: number, graph: Graph, all:
   return h("div", {},
     kind(x.hop ? "Router on your route" : "Internet host", x.hop ? colors.hop : colors.remote),
     h("h2", {}, hostTitle(x)),
-    h("div", { class: "sub" }, `${n.name}${g.owner ? ` · AS${g.owner.asn}` : ""}`),
+    h("div", { class: "sub" }, `${n.name}${x.network ? ` · AS${x.network.asn}` : ""}`),
     facts([
       ["Address", mono(x.ip)],
       ["Host name", x.hostname ? mono(x.hostname) : null],
@@ -440,8 +441,9 @@ export function remoteHostPanel(n: Network, deviceId: number, graph: Graph, all:
       ["Service", x.product ?? null],
       ["Used for", x.uses?.length ? x.uses.join(", ") : null],
       ["Location", x.place ? `${x.place.city || x.place.code}${x.place.country ? `, ${countryName(x.place.country)}` : ""} (from code “${x.place.code}”)` : null],
-      ["Owner", g.owner ? ownerLabel(g.owner) : null],
-      ["Registered in", g.owner?.country ? countryName(g.owner.country) : null],
+      ["Company", n.name],
+      ["Network", x.network ? h("span", {}, mono(`AS${x.network.asn}`), ` ${x.network.name}`) : null],
+      ["Registered in", x.network?.country ? countryName(x.network.country) : null],
       ["Ports", x.services?.length ? x.services.map(portLabel).join(", ") : null],
       ["Round trip", x.rtt_ms ? `${x.rtt_ms.toFixed(1)} ms (hop ${x.hop})` : null],
       ["Seen from", localNames.length ? localNames.join(", ") : null],
