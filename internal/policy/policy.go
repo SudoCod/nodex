@@ -25,7 +25,23 @@ const (
 
 // ValidMode reports whether m is a mode a user can choose.
 func ValidMode(m string) bool {
-	return m == ModeActive || m == ModePassive || m == ModeIgnored
+	_, ok := ParseMode(m)
+	return ok
+}
+
+// ParseMode returns the mode constant matching user input. Callers should
+// use the returned constant, never the input, so untrusted text can't reach
+// storage or logs.
+func ParseMode(m string) (string, bool) {
+	switch m {
+	case ModeActive:
+		return ModeActive, true
+	case ModePassive:
+		return ModePassive, true
+	case ModeIgnored:
+		return ModeIgnored, true
+	}
+	return "", false
 }
 
 // RecordsDevices reports whether devices are stored in this mode.

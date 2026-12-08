@@ -1,0 +1,9 @@
+name: Nodex CodeQL config
+
+queries:
+  - uses: security-extended
+
+paths-ignore:
+  # Generated bundle (minified Three.js); its TypeScript source in web/ui is scanned.
+  - web/dist
+  - web/ui/node_modules

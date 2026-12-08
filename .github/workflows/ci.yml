@@ -80,3 +80,60 @@ jobs:
             git status --porcelain ../dist
             exit 1
           fi
+
+  vulnerabilities:
+    name: Vulnerability check (Go)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}"
+          if ! git fetch -q --depth 1 origin "$GITHUB_REF"; then
+            git fetch -q --depth 1 origin "${GITHUB_REF%/merge}/head"
+          fi
+          git checkout -q FETCH_HEAD
+      # Check against the latest Go release, which is what Nodex should be
+      # built with. (The Go jobs above test the minimum version in go.mod.)
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+      # Reports only vulnerabilities in code Nodex actually calls.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  npm-audit:
+    name: Vulnerability check (dashboard)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/ui
+    steps:
+      - name: Checkout
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}"
+          if ! git fetch -q --depth 1 origin "$GITHUB_REF"; then
+            git fetch -q --depth 1 origin "${GITHUB_REF%/merge}/head"
+          fi
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit
+        run: npm audit --audit-level=high
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      # Compares dependency changes in the pull request against GitHub's
+      # advisory database; no checkout needed.
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

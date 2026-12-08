@@ -139,7 +139,12 @@ Nodex learns slowly. It must never flood a network.
   protection) and the `X-Nodex` header requirement for non-GET requests in `internal/api`.
 - In the dashboard, never put network-derived data (hostnames, SSIDs, vendors) into
   `innerHTML`. Build DOM with `h()` from `src/dom.ts`, which only sets text.
-- Validate and size-limit request bodies (`http.MaxBytesReader`).
+- Validate and size-limit request bodies (`http.MaxBytesReader`). Convert enumerated input
+  to constants before using it (see `policy.ParseMode`), so untrusted text never reaches
+  storage or logs.
+- CI runs CodeQL (config in `.github/codeql/`, excludes the generated `web/dist`),
+  `govulncheck`, `npm audit` and dependency review. New findings must be fixed or explained,
+  never silently dismissed.
 - Run external commands with `exec.CommandContext`, a timeout, and fixed arguments; never pass
   user or network input to a shell.
 
