@@ -16,6 +16,7 @@
       <span>Nodex</span>
     </div>
     <div id="connection" class="connection"><span class="pulse"></span><span class="text">Connecting…</span></div>
+    <button id="mode" class="mode-chip" type="button"><i></i>…</button>
     <div class="spacer"></div>
     <div class="search">
       <input id="search" type="search" placeholder="Find a device…" autocomplete="off" spellcheck="false">
@@ -41,6 +42,10 @@
   <section id="legend" class="legend glass"></section>
   <div id="toasts" class="toasts"></div>
   <div id="hint" class="hint">Drag to orbit · Right-drag to pan · Scroll to zoom · Click anything for details</div>
+  <footer class="legal-strip">
+    <span>⚖️ Only scan networks you own or have permission to scan. Unauthorised scanning may be illegal.</span>
+    <button id="legal-link" type="button">Legal &amp; privacy</button>
+  </footer>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

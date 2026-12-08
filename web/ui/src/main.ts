@@ -1,5 +1,6 @@
 import "./style.css";
-import { api, displayName, isOnline, type Graph, type LiveMessage } from "./api";
+import { api, displayName, isOnline, type Consent, type Graph, type LiveMessage, type Network } from "./api";
+import { modalOpen, modeLabel, showAgreement, showLegal, showNetworkMode } from "./consent";
 import { $, ago, h } from "./dom";
 import { devicePanel, internetPanel, networkPanel, type PanelActions } from "./panel";
 import { World, type Selection } from "./scene/world";
@@ -7,6 +8,8 @@ import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
 
 let graph: Graph | null = null;
 let selection: Selection | null = null;
+let consent: Consent | null = null;
+const decideLater = new Set<number>();
 
 const world = new World($("#scene"), {
   onSelect: (s) => {
@@ -33,9 +36,88 @@ async function refresh(): Promise<void> {
   }
   world.update(graph);
   renderConnection();
+  renderMode();
   renderNetworks();
   renderLegend();
   renderPanel(false);
+  promptIfNeeded();
+}
+
+// ------------------------------------------------------------- consent
+
+async function loadConsent(): Promise<void> {
+  try {
+    consent = await api.consent();
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  renderMode();
+  promptIfNeeded();
+}
+
+/** Ask for the agreement first, then for a decision about the current network. */
+function promptIfNeeded(): void {
+  if (!consent || modalOpen()) return;
+  if (!consent.accepted) {
+    showAgreement(consent, () => {
+      toast("Thanks. Nodex can now look at this network once you say what it may do here.");
+      void loadConsent().then(() => scheduleRefresh(0));
+    });
+    return;
+  }
+  const n = currentNetwork();
+  if (n && n.mode === "" && !decideLater.has(n.id)) {
+    showNetworkMode(n, {
+      isNew: true,
+      forcedPassive: consent.forced_passive,
+      onDone: () => scheduleRefresh(0),
+      onLater: () => {
+        decideLater.add(n.id);
+        toast("Nodex won't record anything on this network until you decide. Use the mode button at the top.");
+      },
+    });
+  }
+}
+
+function currentNetwork(): Network | undefined {
+  return graph?.networks.find((n) => n.id === graph!.status.current_network_id);
+}
+
+function changeMode(n: Network): void {
+  if (!consent?.accepted) return promptIfNeeded();
+  showNetworkMode(n, { isNew: false, forcedPassive: consent.forced_passive, onDone: () => scheduleRefresh(0) });
+}
+
+function renderMode(): void {
+  const el = $("#mode");
+  const s = graph?.status;
+  el.className = "mode-chip";
+  if (!consent?.accepted) {
+    el.classList.add("pending");
+    el.replaceChildren(h("i"), "Agreement needed");
+    el.title = "Nodex is idle until you accept the terms.";
+    return;
+  }
+  const n = currentNetwork();
+  if (!s || !n) {
+    el.replaceChildren(h("i"), s?.connection ? "Waiting…" : "No network");
+    el.title = "";
+    return;
+  }
+  const mode = n.mode;
+  el.classList.add(mode || "pending");
+  const sw = s.sweep;
+  const learning = mode === "active" && sw.active && sw.total > 0;
+  el.replaceChildren(h("i"), learning ? `Learning ${Math.round((sw.done / sw.total) * 100)}%` : modeLabel[mode]);
+  el.title = {
+    "": "Nodex is waiting for you to decide what it may do on this network. Click to choose.",
+    active: learning
+      ? `Gently probing: ${sw.done}/${sw.total} addresses, at most ${sw.rate} per second. Click to change.`
+      : `Active discovery, at most ${sw.rate} probes per second${sw.last_pass && !sw.last_pass.startsWith("0001") ? `; last pass ${ago(sw.last_pass)}` : ""}. Click to change.`,
+    passive: "Passive mode: Nodex sends nothing on this network, it only reads what this computer already knows. Click to change.",
+    ignored: "Nodex records nothing about this network. Click to change.",
+  }[mode];
 }
 
 // ---------------------------------------------------------- connection
@@ -59,19 +141,12 @@ function renderConnection(): void {
     setConnection(s.last_error ? `Offline · ${s.last_error}` : "Looking for a network…", s.scanning ? "scanning" : "");
     return;
   }
-  const sw = s.sweep;
-  const learning = sw.active && sw.total > 0;
   const text = h("span", {},
     c.ssid ? "Wi-Fi " : "Wired ",
     h("b", {}, c.ssid || c.interface),
     ` · ${c.ip}`,
-    s.passive ? " · passive" : "",
-    learning ? ` · learning ${Math.round((sw.done / sw.total) * 100)}%` : "",
   );
-  setConnection(text, s.scanning || learning ? "scanning" : "live");
-  $("#connection").title = learning
-    ? `Gently probing the network: ${sw.done}/${sw.total} addresses, at most ${sw.rate} per second`
-    : sw.last_pass && !sw.last_pass.startsWith("0001") ? `Last learned ${ago(sw.last_pass)}` : "";
+  setConnection(text, s.scanning || s.sweep.active ? "scanning" : "live");
 }
 
 // ------------------------------------------------------------ networks
@@ -131,6 +206,11 @@ const actions: PanelActions = {
   focus: (s) => select(s),
   select: (s) => select(s),
   renamed: () => void refresh(),
+  changeMode,
+  forgotten: () => {
+    select(null);
+    void refresh();
+  },
 };
 
 function select(s: Selection | null): void {
@@ -155,7 +235,7 @@ function renderPanel(force = true): void {
     const n = graph.networks.find((x) => x.id === sel.networkId);
     if (n && sel.kind === "network") {
       // Avoid reloading the activity list on every background refresh.
-      const key = `n${n.id}:${n.last_seen}:${n.name}:${n.devices.length}`;
+      const key = `n${n.id}:${n.last_seen}:${n.name}:${n.devices.length}:${n.mode}`;
       if (!force && key === panelKey) return;
       panelKey = key;
       body = networkPanel(n, n.id === graph.status.current_network_id, actions);
@@ -256,6 +336,14 @@ searchInput.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------- buttons
 
 $("#overview").addEventListener("click", () => select({ kind: "internet" }));
+$("#mode").addEventListener("click", () => {
+  const n = currentNetwork();
+  if (!consent?.accepted || !n) return promptIfNeeded();
+  changeMode(n);
+});
+$("#legal-link").addEventListener("click", () => {
+  if (consent) showLegal(consent, () => void loadConsent().then(() => refresh()));
+});
 $("#scan").addEventListener("click", async () => {
   ($("#scan") as HTMLButtonElement).disabled = true;
   try {
@@ -295,6 +383,9 @@ function onLive(m: LiveMessage): void {
     case "sweep_started":
       toast("Learning this network slowly in the background");
       break;
+    case "mode_changed":
+      toast(m.detail ?? "Discovery mode changed");
+      break;
     case "scan_error":
       toast(`Scan failed: ${m.detail}`, "error");
       break;
@@ -303,6 +394,6 @@ function onLive(m: LiveMessage): void {
 }
 
 api.stream(onLive, () => scheduleRefresh(0));
-void refresh();
+void loadConsent().then(() => refresh());
 setInterval(() => void refresh(), 30_000);
 setTimeout(() => $("#hint").classList.add("gone"), 9000);

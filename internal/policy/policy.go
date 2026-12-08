@@ -1,0 +1,34 @@
+// Package policy defines the user agreement version and the per-network
+// discovery modes that gate what Nodex is allowed to do.
+package policy
+
+// Version identifies the current Terms of Use, Acceptable Use Policy and
+// Privacy Notice (their text lives in web/ui/src/legal.ts). Changing the
+// documents in a way users must agree to again means bumping this value in
+// both places; users are then asked to accept again before Nodex resumes.
+const Version = "2026-12-08"
+
+// Network modes. A network starts as ModePending until the user decides.
+const (
+	// ModePending: the user hasn't decided yet. Nodex records only the
+	// network's identity and sends nothing.
+	ModePending = ""
+	// ModeActive: the user confirmed they own the network or have the
+	// owner's permission. Nodex reads local tables and probes slowly.
+	ModeActive = "active"
+	// ModePassive: Nodex only reads what this computer already knows and
+	// sends no probes.
+	ModePassive = "passive"
+	// ModeIgnored: Nodex records nothing about devices on this network.
+	ModeIgnored = "ignored"
+)
+
+// ValidMode reports whether m is a mode a user can choose.
+func ValidMode(m string) bool {
+	return m == ModeActive || m == ModePassive || m == ModeIgnored
+}
+
+// RecordsDevices reports whether devices are stored in this mode.
+func RecordsDevices(m string) bool {
+	return m == ModeActive || m == ModePassive
+}

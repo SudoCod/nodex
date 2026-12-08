@@ -28,6 +28,13 @@ type Network struct {
 	LastSeen    time.Time `json:"last_seen"`
 	ScanCount   int64     `json:"scan_count"`
 	DeviceCount int64     `json:"device_count"`
+	// Mode is the user's decision for this network (see package policy);
+	// "" means not decided yet.
+	Mode      string    `json:"mode"`
+	ModeSetAt time.Time `json:"mode_set_at"`
+	// Authorized records that the user confirmed they own the network or
+	// have the owner's permission to scan it.
+	Authorized bool `json:"authorized"`
 }
 
 // Device is a host seen on a network.
@@ -127,6 +134,17 @@ var migrations = []string{
 		at         INTEGER NOT NULL
 	);
 	CREATE INDEX events_network_at ON events (network_id, at DESC);`,
+
+	// 2: consent. Networks start undecided (mode ''); settings hold the
+	// user's acceptance of the agreement.
+	`ALTER TABLE networks ADD COLUMN mode TEXT NOT NULL DEFAULT '';
+	ALTER TABLE networks ADD COLUMN mode_set_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE networks ADD COLUMN authorized INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE settings (
+		key        TEXT PRIMARY KEY,
+		value      TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	);`,
 }
 
 func (s *Store) migrate() error {
@@ -219,17 +237,20 @@ func (s *Store) UpsertNetwork(ctx context.Context, o NetworkObservation, at time
 
 const networkCols = `n.id, n.fingerprint, n.name, n.ssid, n.subnet, n.gateway_ip, n.gateway_mac, n.dns,
 	n.first_seen, n.last_seen, n.scan_count,
-	(SELECT COUNT(*) FROM devices d WHERE d.network_id = n.id)`
+	(SELECT COUNT(*) FROM devices d WHERE d.network_id = n.id), n.mode, n.mode_set_at, n.authorized`
 
 type scanner interface{ Scan(...any) error }
 
 func scanNetwork(r scanner) (Network, error) {
 	var n Network
 	var dns string
-	var first, last int64
+	var first, last, modeAt int64
 	err := r.Scan(&n.ID, &n.Fingerprint, &n.Name, &n.SSID, &n.Subnet, &n.GatewayIP, &n.GatewayMAC, &dns,
-		&first, &last, &n.ScanCount, &n.DeviceCount)
+		&first, &last, &n.ScanCount, &n.DeviceCount, &n.Mode, &modeAt, &n.Authorized)
 	n.DNS, n.FirstSeen, n.LastSeen = splitList(dns), fromMS(first), fromMS(last)
+	if modeAt > 0 {
+		n.ModeSetAt = fromMS(modeAt)
+	}
 	return n, err
 }
 
@@ -270,6 +291,64 @@ func (s *Store) RenameNetwork(ctx context.Context, id int64, name string) error 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetNetworkMode records the user's decision for a network.
+func (s *Store) SetNetworkMode(ctx context.Context, id int64, mode string, authorized bool, at time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE networks SET mode = ?, authorized = ?, mode_set_at = ? WHERE id = ?`,
+		mode, authorized, ms(at), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteNetwork removes a network with all its devices and events.
+func (s *Store) DeleteNetwork(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM networks WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteDevices removes all devices (and their events) of a network, keeping
+// the network and the user's decision about it.
+func (s *Store) DeleteDevices(ctx context.Context, networkID int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE network_id = ?`, networkID)
+	return err
+}
+
+// Setting returns a stored setting and when it was last changed.
+func (s *Store) Setting(ctx context.Context, key string) (string, time.Time, error) {
+	var value string
+	var at int64
+	err := s.db.QueryRowContext(ctx, `SELECT value, updated_at FROM settings WHERE key = ?`, key).Scan(&value, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, ErrNotFound
+	}
+	return value, fromMS(at), err
+}
+
+// SetSetting stores a setting.
+func (s *Store) SetSetting(ctx context.Context, key, value string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, ms(at))
+	return err
+}
+
+// DeleteSetting removes a setting.
+func (s *Store) DeleteSetting(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
+	return err
 }
 
 // DeviceObservation is what a scan learned about one device.

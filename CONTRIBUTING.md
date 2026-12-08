@@ -115,10 +115,21 @@ Then check:
 - Cache what you learn and don't ask again until it's stale (see the hostname cache in
   `internal/engine`).
 - Anything that sends packets must be skipped when the agent runs with `-passive`.
+- Every probe must respect the user's decisions: nothing is sent or recorded before the
+  agreement is accepted, active probes run only on networks in active mode (check
+  `sweepAllowed()` right before sending), and nothing is recorded on networks that are
+  undecided or not monitored.
 - Describe the traffic a new probe adds in the PR (packets per host, how often), and update the
   "Network impact" section of the README.
 - Prefer unprivileged methods. If a probe needs elevated rights, it must detect that and skip
   itself quietly.
+
+### Legal texts
+
+The agreement users accept lives in `web/ui/src/legal.ts`. If you change what users agree to
+(not just typo fixes), bump `POLICY_VERSION` there **and** `policy.Version` in
+`internal/policy/policy.go` in the same PR. Every user is then asked to accept again before
+Nodex resumes. Explain the change in the PR description.
 
 ## Commit messages
 

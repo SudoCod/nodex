@@ -8,6 +8,8 @@ export interface PanelActions {
   focus(selection: Selection): void;
   select(selection: Selection): void;
   renamed(): void;
+  changeMode(network: Network): void;
+  forgotten(): void;
 }
 
 const connectionText: Record<string, string> = {
@@ -144,11 +146,46 @@ export function networkPanel(n: Network, current: boolean, actions: PanelActions
         );
       }),
     ),
+    h("h3", {}, "Discovery mode"),
+    modeSection(n, actions),
     gateway ? h("div", { class: "actions", style: "margin-top:14px" },
       h("button", { class: "ghost", type: "button", onclick: () => actions.select({ kind: "device", networkId: n.id, deviceId: gateway.id }) }, "Inspect router"),
     ) : null,
     h("h3", {}, "Activity"),
     timeline,
+  );
+}
+
+const modeText: Record<string, [string, string]> = {
+  "": ["Waiting for your decision", "Nodex records nothing on this network until you choose what it may do."],
+  active: ["Learning actively", "Reads this computer's network tables and slowly probes quiet addresses."],
+  passive: ["Passive", "Sends nothing. Only reads what this computer already knows about the network."],
+  ignored: ["Not monitored", "Nodex keeps nothing about this network's devices."],
+};
+
+function modeSection(n: Network, actions: PanelActions): HTMLElement {
+  const [title, text] = modeText[n.mode];
+  return h("div", { class: `mode-box ${n.mode || "pending"}` },
+    h("div", { class: "mode-title" }, title),
+    h("p", {}, text),
+    n.mode && n.mode_set_at && !n.mode_set_at.startsWith("0001")
+      ? h("p", { class: "note" },
+          n.mode === "active" && n.authorized
+            ? `You confirmed on ${when(n.mode_set_at)} that you own this network or have permission to scan it.`
+            : `Chosen on ${when(n.mode_set_at)}.`)
+      : null,
+    h("div", { class: "actions" },
+      h("button", { class: "ghost", type: "button", onclick: () => actions.changeMode(n) }, n.mode ? "Change mode" : "Decide now"),
+      h("button", {
+        class: "ghost danger",
+        type: "button",
+        onclick: async () => {
+          if (!confirm(`Forget ${n.name}? This deletes everything Nodex recorded about it, including your decision. If you connect to it again, Nodex will ask again.`)) return;
+          await api.forget(n.id);
+          actions.forgotten();
+        },
+      }, "Forget network"),
+    ),
   );
 }
 
@@ -171,16 +208,18 @@ export function internetPanel(graph: Graph): HTMLElement {
     ]) : h("p", { class: "note" }, s.last_error ? `Not connected: ${s.last_error}` : "No active network."),
     h("h3", {}, "Agent"),
     facts([
-      ["Mode", s.passive ? "Passive: sends no probes" : "Learning slowly in the background"],
+      ["Agreement", s.agreement_accepted ? "Accepted" : "Not accepted: Nodex is idle"],
+      ["This network", s.agreement_accepted && s.current_network_id ? {
+        "": "Waiting for your decision", active: "Learning actively", passive: "Passive (sends nothing)", ignored: "Not monitored",
+      }[s.current_mode] : null],
+      ["Agent", s.passive ? "Started with -passive: never sends probes" : null],
       ["Last refresh", isSet(s.last_scan) ? `${when(s.last_scan)} (${ago(s.last_scan)})` : "Never"],
-      ["Probe rate", s.passive ? null : `At most ${s.sweep.rate} per second`],
+      ["Probe rate", s.passive ? null : `At most ${s.sweep.rate} per second, only on networks set to active`],
       ["Sweep", s.passive ? null : s.sweep.active
         ? `In progress: ${s.sweep.done}/${s.sweep.total} addresses, ${s.sweep.probes} probes sent`
         : isSet(s.sweep.next_pass) ? `Next pass ${new Date(s.sweep.next_pass).toLocaleTimeString()}` : "Waiting"],
       ["Last sweep", s.passive || !isSet(s.sweep.last_pass) ? null : `${when(s.sweep.last_pass)} (${s.sweep.probes} probes)`],
     ]),
-    h("p", { class: "note" }, s.passive
-      ? "Nodex only reads what this computer already knows about the network."
-      : "Nodex reads this computer's own network tables every minute, which sends nothing. In the background it sends one small packet at a time to addresses it hasn't heard from, never faster than the probe rate."),
+    h("p", { class: "note" }, "On every network Nodex reads this computer's own network tables, which sends nothing. Only on networks you set to active does it also send one small packet at a time to addresses it hasn't heard from, never faster than the probe rate."),
   );
 }

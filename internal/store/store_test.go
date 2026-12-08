@@ -120,3 +120,47 @@ func TestNetworkNamedAfterSSIDOnceKnown(t *testing.T) {
 		t.Fatalf("user-chosen names must be kept, got %q", n.Name)
 	}
 }
+
+func TestModesSettingsAndDeletion(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	n, _, _ := s.UpsertNetwork(ctx, NetworkObservation{Fingerprint: "abc", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	if n.Mode != "" || n.Authorized || !n.ModeSetAt.IsZero() {
+		t.Fatalf("new network should be undecided: %+v", n)
+	}
+	at := time.UnixMilli(5000)
+	if err := s.SetNetworkMode(ctx, n.ID, "active", true, at); err != nil {
+		t.Fatal(err)
+	}
+	n, _ = s.GetNetwork(ctx, n.ID)
+	if n.Mode != "active" || !n.Authorized || !n.ModeSetAt.Equal(at) {
+		t.Fatalf("mode not stored: %+v", n)
+	}
+	if err := s.SetNetworkMode(ctx, 999, "passive", false, at); err != ErrNotFound {
+		t.Errorf("expected ErrNotFound, got %v", err)
+	}
+
+	if _, _, err := s.Setting(ctx, "agreement"); err != ErrNotFound {
+		t.Errorf("expected missing setting, got %v", err)
+	}
+	_ = s.SetSetting(ctx, "agreement", "v1", at)
+	_ = s.SetSetting(ctx, "agreement", "v2", at)
+	if v, when, err := s.Setting(ctx, "agreement"); err != nil || v != "v2" || !when.Equal(at) {
+		t.Errorf("setting = %q %v %v", v, when, err)
+	}
+
+	d, _, _ := s.UpsertDevice(ctx, n.ID, DeviceObservation{MAC: "00:11:22:33:44:55", IP: "10.0.0.2"}, time.Now())
+	_, _ = s.AddEvent(ctx, Event{NetworkID: n.ID, DeviceID: &d.ID, Kind: "x", At: time.Now()})
+	if err := s.DeleteDevices(ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if devs, _ := s.ListDevices(ctx, n.ID); len(devs) != 0 {
+		t.Errorf("devices not deleted: %v", devs)
+	}
+	if err := s.DeleteNetwork(ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.ListNetworks(ctx); len(list) != 0 {
+		t.Errorf("network not deleted")
+	}
+}

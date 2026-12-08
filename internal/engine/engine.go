@@ -25,6 +25,7 @@ import (
 	"github.com/SudoCod/nodex/internal/netid"
 	"github.com/SudoCod/nodex/internal/netinfo"
 	"github.com/SudoCod/nodex/internal/oui"
+	"github.com/SudoCod/nodex/internal/policy"
 	"github.com/SudoCod/nodex/internal/store"
 )
 
@@ -67,7 +68,15 @@ type SweepStatus struct {
 
 // Status is a snapshot of the engine's state.
 type Status struct {
-	Passive          bool          `json:"passive"`
+	// Passive is true when the agent was started with -passive: no network
+	// can be switched to active mode.
+	Passive bool `json:"passive"`
+	// AgreementAccepted is true once the user accepted the current
+	// agreement. Until then Nodex records nothing and sends nothing.
+	AgreementAccepted bool `json:"agreement_accepted"`
+	// CurrentMode is the user's decision for the current network
+	// (policy.Mode*); "" means the user still has to decide.
+	CurrentMode      string        `json:"current_mode"`
 	Scanning         bool          `json:"scanning"`
 	CurrentNetworkID int64         `json:"current_network_id"`
 	Connection       *netinfo.Info `json:"connection"`
@@ -80,6 +89,9 @@ type hostname struct {
 	name string
 	at   time.Time
 }
+
+// AgreementKey is the settings key holding the accepted agreement version.
+const AgreementKey = "agreement_version"
 
 // Engine discovers networks and devices.
 type Engine struct {
@@ -173,6 +185,7 @@ func (e *Engine) Run(ctx context.Context) {
 	checkTicker := time.NewTicker(e.cfg.CheckInterval)
 	defer checkTicker.Stop()
 
+	e.loadAgreement(ctx)
 	e.refreshAndReport(ctx)
 	if !e.cfg.Passive {
 		go e.sweepLoop(ctx)
@@ -192,6 +205,43 @@ func (e *Engine) Run(ctx context.Context) {
 		e.refreshAndReport(ctx)
 		refreshTicker.Reset(e.cfg.RefreshInterval)
 	}
+}
+
+func (e *Engine) loadAgreement(ctx context.Context) {
+	v, _, err := e.store.Setting(ctx, AgreementKey)
+	e.SetAgreement(err == nil && v == policy.Version)
+}
+
+// SetAgreement tells the engine whether the user has accepted the current
+// agreement. Withdrawing stops all discovery immediately.
+func (e *Engine) SetAgreement(accepted bool) {
+	e.mu.Lock()
+	e.status.AgreementAccepted = accepted
+	if !accepted {
+		e.status.CurrentMode = policy.ModePending
+	}
+	e.mu.Unlock()
+	e.TriggerScan()
+}
+
+// SetNetworkMode tells the engine the user changed a network's mode, so a
+// running sweep stops at once when it's no longer allowed.
+func (e *Engine) SetNetworkMode(networkID int64, mode string) {
+	e.mu.Lock()
+	if e.status.CurrentNetworkID == networkID {
+		e.status.CurrentMode = mode
+	}
+	e.mu.Unlock()
+	e.TriggerScan()
+}
+
+// sweepAllowed reports whether active probing is permitted right now: the
+// agreement is accepted, the agent isn't forced passive, and the user
+// confirmed they're authorised to scan the current network.
+func (e *Engine) sweepAllowed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.cfg.Passive && e.status.AgreementAccepted && e.status.CurrentMode == policy.ModeActive
 }
 
 func (e *Engine) networkChanged(ctx context.Context) bool {
@@ -217,7 +267,8 @@ func (e *Engine) refreshAndReport(ctx context.Context) {
 	e.hub.Publish(Message{Type: "scan_started"})
 
 	start := time.Now()
-	netID, info, err := e.scan(ctx)
+	network, info, err := e.scan(ctx)
+	netID := network.ID
 
 	e.mu.Lock()
 	e.status.Scanning = false
@@ -231,6 +282,7 @@ func (e *Engine) refreshAndReport(ctx context.Context) {
 	} else {
 		e.status.LastError = ""
 		e.status.CurrentNetworkID = netID
+		e.status.CurrentMode = network.Mode
 		e.key = info.Key()
 		e.info = info
 	}
@@ -250,32 +302,30 @@ func (e *Engine) refreshAndReport(ctx context.Context) {
 // scan reads what the OS knows about the current network and records it.
 // It sends no packets, except a single one to the gateway if its MAC
 // address isn't known yet.
-func (e *Engine) scan(ctx context.Context) (int64, *netinfo.Info, error) {
+func (e *Engine) scan(ctx context.Context) (store.Network, *netinfo.Info, error) {
 	info, err := netinfo.Detect(ctx)
 	if err != nil {
-		return 0, nil, err
+		return store.Network{}, nil, err
+	}
+
+	// Until the user accepts the agreement, only look at the local
+	// connection (to show it in the dashboard): record nothing.
+	e.mu.Lock()
+	agreed := e.status.AgreementAccepted
+	e.mu.Unlock()
+	if !agreed {
+		return store.Network{}, info, nil
 	}
 
 	entries, err := e.neighbours(ctx, info)
 	if err != nil {
-		return 0, info, fmt.Errorf("read ARP table: %w", err)
+		return store.Network{}, info, fmt.Errorf("read ARP table: %w", err)
 	}
 
-	// The gateway MAC is the network's strongest identity signal. Even in
-	// passive mode, talking to our own gateway is always fine.
+	// The gateway MAC is the network's strongest identity signal. It's
+	// almost always in the ARP table already, because all internet traffic
+	// goes through the gateway; Nodex doesn't send anything to find it.
 	gatewayMAC := findMAC(entries, info.Gateway)
-	if gatewayMAC == "" {
-		e.nudge(info.Gateway)
-		select {
-		case <-ctx.Done():
-			return 0, info, ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-		if entries, err = e.neighbours(ctx, info); err != nil {
-			return 0, info, fmt.Errorf("read ARP table: %w", err)
-		}
-		gatewayMAC = findMAC(entries, info.Gateway)
-	}
 
 	now := time.Now()
 	network, isNew, err := e.store.UpsertNetwork(ctx, store.NetworkObservation{
@@ -287,7 +337,7 @@ func (e *Engine) scan(ctx context.Context) (int64, *netinfo.Info, error) {
 		DNS:         info.DNS,
 	}, now)
 	if err != nil {
-		return 0, info, err
+		return store.Network{}, info, err
 	}
 
 	if isNew {
@@ -298,6 +348,15 @@ func (e *Engine) scan(ctx context.Context) (int64, *netinfo.Info, error) {
 	e.mu.Unlock()
 	if joined && !isNew {
 		e.event(ctx, network.ID, nil, store.EventNetworkJoined, "Reconnected to "+network.Name)
+	}
+
+	// Devices are only recorded once the user has chosen active or passive
+	// mode for this network.
+	if !policy.RecordsDevices(network.Mode) {
+		if network.Mode == policy.ModePending && joined {
+			e.hub.Publish(Message{Type: "network_needs_decision", NetworkID: network.ID, Detail: network.Name})
+		}
+		return network, info, nil
 	}
 
 	// Build observations: every ARP neighbour plus this machine itself.
@@ -326,7 +385,7 @@ func (e *Engine) scan(ctx context.Context) (int64, *netinfo.Info, error) {
 
 		dev, change, err := e.store.UpsertDevice(ctx, network.ID, o, now)
 		if err != nil {
-			return network.ID, info, err
+			return network, info, err
 		}
 		switch {
 		case change.New && !isNew:
@@ -338,7 +397,7 @@ func (e *Engine) scan(ctx context.Context) (int64, *netinfo.Info, error) {
 				fmt.Sprintf("%s moved from %s to %s", describe(dev), change.OldIP, dev.IP))
 		}
 	}
-	return network.ID, info, nil
+	return network, info, nil
 }
 
 // neighbours returns ARP entries that belong to the current subnet.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SudoCod/nodex/internal/netinfo"
+	"github.com/SudoCod/nodex/internal/policy"
 )
 
 func testEngine(cfg Config) *Engine {
@@ -31,6 +32,8 @@ func TestSweepPassIsPaced(t *testing.T) {
 	_, subnet, _ := net.ParseCIDR("203.0.113.0/29")
 	info := &netinfo.Info{Interface: "test0", IP: net.ParseIP("203.0.113.1").To4(), CIDR: subnet, Gateway: net.ParseIP("203.0.113.6")}
 	e.key = info.Key()
+	e.status.AgreementAccepted = true
+	e.status.CurrentMode = policy.ModeActive
 
 	e.sweepPass(context.Background(), info)
 
@@ -59,5 +62,60 @@ func TestOnlineWindowCoversASweepCycle(t *testing.T) {
 	e := testEngine(Config{ProbeRate: 2, SweepEvery: 30 * time.Minute, RefreshInterval: time.Minute})
 	if w := e.OnlineWindow(); w < 30*time.Minute+2*time.Minute {
 		t.Errorf("online window %v shorter than a sweep cycle", w)
+	}
+}
+
+func TestNoProbesWithoutPermission(t *testing.T) {
+	_, subnet, _ := net.ParseCIDR("203.0.113.0/29")
+	info := &netinfo.Info{Interface: "test0", IP: net.ParseIP("203.0.113.1").To4(), CIDR: subnet, Gateway: net.ParseIP("203.0.113.6")}
+
+	cases := []struct {
+		name   string
+		cfg    Config
+		agreed bool
+		mode   string
+	}{
+		{"agreement not accepted", Config{ProbeRate: 10}, false, policy.ModeActive},
+		{"network undecided", Config{ProbeRate: 10}, true, policy.ModePending},
+		{"network passive", Config{ProbeRate: 10}, true, policy.ModePassive},
+		{"network not monitored", Config{ProbeRate: 10}, true, policy.ModeIgnored},
+		{"agent started with -passive", Config{ProbeRate: 10, Passive: true}, true, policy.ModeActive},
+	}
+	for _, c := range cases {
+		e := testEngine(c.cfg)
+		probes := 0
+		e.nudge = func(net.IP) { probes++ }
+		e.key = info.Key()
+		e.status.AgreementAccepted = c.agreed
+		e.status.CurrentMode = c.mode
+
+		e.sweepPass(context.Background(), info)
+		if probes != 0 {
+			t.Errorf("%s: sent %d probes, want none", c.name, probes)
+		}
+	}
+}
+
+func TestSwitchingToPassiveStopsASweepImmediately(t *testing.T) {
+	_, subnet, _ := net.ParseCIDR("203.0.113.0/28")
+	info := &netinfo.Info{Interface: "test0", IP: net.ParseIP("203.0.113.1").To4(), CIDR: subnet, Gateway: net.ParseIP("203.0.113.14")}
+	e := testEngine(Config{ProbeRate: 10})
+	e.key = info.Key()
+	e.status.AgreementAccepted = true
+	e.status.CurrentMode = policy.ModeActive
+	e.status.CurrentNetworkID = 7
+
+	probes := 0
+	e.nudge = func(net.IP) {
+		probes++
+		if probes == 3 {
+			e.mu.Lock() // SetNetworkMode would also trigger a scan; set directly
+			e.status.CurrentMode = policy.ModePassive
+			e.mu.Unlock()
+		}
+	}
+	e.sweepPass(context.Background(), info)
+	if probes != 3 {
+		t.Errorf("sent %d probes, want exactly 3 (none after switching to passive)", probes)
 	}
 }

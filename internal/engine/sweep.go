@@ -19,6 +19,18 @@ func (e *Engine) sweepLoop(ctx context.Context) {
 		info := e.currentInfo()
 		var wait time.Duration
 		switch {
+		case !e.sweepAllowed():
+			// Not agreed, or the user chose passive / not monitored for
+			// this network: probe nothing. Start fresh once allowed.
+			lastKey = ""
+			e.setSweep(func(s *SweepStatus) { s.NextPass = time.Time{} })
+			select {
+			case <-ctx.Done():
+				return
+			case <-e.sweepKick:
+			case <-time.After(e.cfg.CheckInterval):
+			}
+			continue
 		case info == nil:
 			wait = e.cfg.CheckInterval
 		case info.Key() != lastKey:
@@ -35,7 +47,7 @@ func (e *Engine) sweepLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-e.sweepKick:
-				if info = e.currentInfo(); info == nil {
+				if info = e.currentInfo(); info == nil || !e.sweepAllowed() {
 					continue
 				}
 			case <-time.After(min(wait, e.cfg.CheckInterval)):
@@ -71,16 +83,23 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 	sent := discovery.Trickle(ctx, hosts, e.cfg.ProbeRate,
 		func(ip net.IP) bool { return known[ip.String()] },
 		func(ip net.IP) {
+			// Last check before anything leaves this machine.
+			if !e.sweepAllowed() || e.currentKey() != info.Key() {
+				cancel()
+				return
+			}
 			e.nudge(ip)
 			e.setSweep(func(s *SweepStatus) { s.Probes++ })
 		},
 		func(done, total int) {
 			e.setSweep(func(s *SweepStatus) { s.Done = done })
-			if done%32 != 0 {
+			// Stop at once if the user switched to passive, withdrew the
+			// agreement, or the machine moved to another network.
+			if !e.sweepAllowed() || e.currentKey() != info.Key() {
+				cancel()
 				return
 			}
-			if e.currentKey() != info.Key() {
-				cancel() // moved to another network; the loop starts over there
+			if done%32 != 0 {
 				return
 			}
 			// Pick up devices found so far, and don't probe hosts that
