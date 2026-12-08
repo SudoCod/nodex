@@ -41,7 +41,7 @@ jobs:
           fi
           git checkout -q FETCH_HEAD
           git log --oneline -1
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: matrix.language == 'go'
         with:
           go-version-file: go.mod
