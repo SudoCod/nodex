@@ -57,9 +57,18 @@ func (e *Engine) askDevices(ctx context.Context, info *netinfo.Info) int {
 		return a
 	}
 
-	devices, sent, err := e.ask.browse(ctx, mdns.Options{Interface: info.Interface, Rate: e.cfg.ProbeRate, Allowed: allowed})
+	e.trace("mdns", "info", 0, "Asking devices to describe themselves over Bonjour (mDNS).")
+	devices, sent, err := e.ask.browse(ctx, mdns.Options{
+		Interface: info.Interface, Rate: e.cfg.ProbeRate, Allowed: allowed,
+		OnSend: func(questions int) {
+			e.trace("mdns", "detail", 1, "mDNS query → 224.0.0.251:5353  %d question(s); listening for answers for a few seconds", questions)
+		},
+	})
 	if err != nil {
 		e.log.Debug("mdns browse stopped", "err", err)
+	}
+	if err == nil {
+		e.trace("mdns", "ok", 0, "Bonjour: %d device(s) answered.", len(devices))
 	}
 	for ip, d := range devices {
 		if !inSubnet(ip) {
@@ -73,8 +82,13 @@ func (e *Engine) askDevices(ctx context.Context, info *netinfo.Info) int {
 	if ctx.Err() == nil && allowed() {
 		responses, n, err := e.ask.search(ctx, ssdp.Options{Interface: info.Interface, Allowed: allowed})
 		sent += n
+		if n > 0 {
+			e.trace("ssdp", "detail", n, "SSDP M-SEARCH → 239.255.255.250:1900  looked for UPnP devices for 3 s")
+		}
 		if err != nil {
 			e.log.Debug("ssdp search stopped", "err", err)
+		} else {
+			e.trace("ssdp", "ok", 0, "UPnP: %d device(s) answered.", len(responses))
 		}
 
 		// Fetch descriptions one at a time at the probe rate, only from
@@ -101,11 +115,14 @@ func (e *Engine) askDevices(ctx context.Context, info *netinfo.Info) int {
 			}
 			loc := locations[ip.String()]
 			e.described[loc] = time.Now()
+			e.trace("upnp", "detail", 1, "HTTP GET %s  reading the device's own description", loc)
 			d, err := e.ask.describe(ctx, loc, ip)
 			if err != nil {
 				e.log.Debug("upnp description failed", "ip", ip, "err", err)
+				e.trace("upnp", "warn", 0, "%s: no usable description (%v)", ip, err)
 				return
 			}
+			e.trace("upnp", "ok", 0, "%s says it is %q, %s %s", ip, d.FriendlyName, d.Manufacturer, d.ModelName)
 			a := &announcement{Name: d.FriendlyName, Manufacturer: d.Manufacturer, Model: d.ModelName}
 			if a.Model == "" {
 				a.Model = d.ModelNumber

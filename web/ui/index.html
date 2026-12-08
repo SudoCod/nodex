@@ -10,26 +10,35 @@
 <body>
   <div id="scene"></div>
 
-  <header class="topbar glass">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="5"/><circle cx="16" cy="16" r="11" class="orbit"/></svg>
-      <span>Nodex</span>
+  <header class="topbar">
+    <div class="group glass">
+      <div class="brand" title="Nodex">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="5"/><circle cx="16" cy="16" r="11" class="orbit"/></svg>
+        <span>Nodex</span>
+      </div>
+      <button id="status" class="status-pill" type="button" title="Connection and discovery mode">
+        <i></i><span class="net">Connecting…</span><span class="mode"></span>
+      </button>
     </div>
-    <div id="connection" class="connection"><span class="pulse"></span><span class="text">Connecting…</span></div>
-    <button id="mode" class="mode-chip" type="button"><i></i>…</button>
     <div class="spacer"></div>
-    <div class="search">
-      <input id="search" type="search" placeholder="Find a device…" autocomplete="off" spellcheck="false">
-      <ul id="search-results" hidden></ul>
+    <div class="group glass tools">
+      <div class="search" id="search-box">
+        <button id="search-btn" class="icon" type="button" title="Find a device (/)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </button>
+        <input id="search" type="search" placeholder="Find a device…" autocomplete="off" spellcheck="false">
+        <ul id="search-results" hidden></ul>
+      </div>
+      <button id="activity-btn" class="icon" type="button" title="Activity: what Nodex is doing right now (`)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg>
+      </button>
+      <button id="overview" class="icon" type="button" title="Show everything">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+      </button>
+      <button id="scan" class="icon primary" type="button" title="Refresh now">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+      </button>
     </div>
-    <button id="overview" class="ghost" type="button" title="Show everything">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-      Overview
-    </button>
-    <button id="scan" class="primary" type="button">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
-      <span>Scan</span>
-    </button>
   </header>
 
   <nav id="networks" class="networks"></nav>
@@ -39,11 +48,37 @@
     <div id="panel-body"></div>
   </aside>
 
-  <section id="legend" class="legend glass"></section>
+  <section id="console" class="console" hidden aria-label="Activity">
+    <header class="console-bar">
+      <span class="lights">
+        <button id="console-close" class="light close" type="button" title="Close (`)" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 3l4 4M7 3l-4 4"/></svg></button>
+        <button id="console-min" class="light min" type="button" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 5h5"/></svg></button>
+        <button id="console-max" class="light max" type="button" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 6.5V3h3.5M7 3.5V7H3.5"/></svg></button>
+      </span>
+      <span class="title">nodex · activity</span>
+      <div class="filters">
+        <button type="button" data-filter="all">All</button>
+        <button type="button" data-filter="summary">Summary</button>
+        <button type="button" data-filter="packets">Packets sent</button>
+      </div>
+      <span class="spacer"></span>
+      <button id="console-follow" class="tool active" type="button" title="Following new lines (click to pause)">↓</button>
+      <button id="console-clear" class="tool" type="button" title="Clear">⌫</button>
+    </header>
+    <div id="console-body" class="console-body"></div>
+    <footer id="console-status" class="console-status"></footer>
+  </section>
+
+  <div class="corner">
+    <button id="legend-btn" class="icon glass" type="button" title="Legend">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
+    </button>
+    <section id="legend" class="legend glass" hidden></section>
+  </div>
   <div id="toasts" class="toasts"></div>
-  <div id="hint" class="hint">Drag to orbit · Right-drag to pan · Scroll to zoom · Click anything for details</div>
+  <div id="hint" class="hint" hidden>Drag to orbit · Scroll to zoom · Click anything for details · ` for activity</div>
   <footer class="legal-strip">
-    <span>⚖️ Only scan networks you own or have permission to scan. Unauthorised scanning may be illegal.</span>
+    <span>Only scan networks you own or have permission to scan.</span>
     <button id="legal-link" type="button">Legal &amp; privacy</button>
   </footer>
 

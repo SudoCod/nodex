@@ -41,6 +41,9 @@ and sends nothing.
   appear as 3D models of their type (router, laptop, phone, TV, printer, speaker, camera…), wired
   links as cables with moving packets, Wi-Fi links as radio waves. Click anything for details.
 - **Live updates:** new devices, reconnects and scans stream in over Server-Sent Events.
+- **Activity console:** a terminal-style window (top-bar button or the `` ` `` key) that shows what
+  Nodex is doing right now: every table read, every probe and discovery packet with where it went,
+  pass progress, and why it's allowed or idle.
 - **Runs anywhere:** a single binary for Linux, macOS and Windows on x86_64 and ARM64.
 - **Works without admin rights:** runs in a limited mode by default, and unlocks deeper discovery when it has elevated privileges.
 - **Passive mode:** listens without sending probes, for networks you don't control.
@@ -231,6 +234,7 @@ Set `NODEX_URL` to point the dev server at an agent elsewhere.
 |--------------------------------------|-------------------------------------|
 | `GET /api/status`                    | Current connection and scan state   |
 | `GET /api/graph`                     | All networks with classified devices |
+| `GET /api/activity`                  | Recent activity-console lines (`?after=ID`) |
 | `GET /api/networks`                  | All known networks                  |
 | `GET /api/networks/{id}`             | One network                         |
 | `PATCH /api/networks/{id}`           | Rename: `{"name": "..."}`           |

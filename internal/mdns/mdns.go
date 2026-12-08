@@ -44,6 +44,9 @@ type Options struct {
 	Allowed func() bool
 	// Wait is how long to collect replies after each query.
 	Wait time.Duration
+	// OnSend, if set, is called after each query packet is sent with the
+	// number of questions in it.
+	OnSend func(questions int)
 }
 
 const (
@@ -112,6 +115,9 @@ func Browse(ctx context.Context, opts Options) (map[string]*Device, int, error) 
 			return err
 		}
 		sent++
+		if opts.OnSend != nil {
+			opts.OnSend(len(names))
+		}
 		c.readUntil(ctx, conn, time.Now().Add(opts.Wait))
 		return ctx.Err()
 	}

@@ -117,6 +117,9 @@ type Engine struct {
 	announced  map[string]*announcement // by IP, written by the sweep
 	described  map[string]time.Time     // UPnP description URL -> last fetch; sweep goroutine only
 	upnp       map[string]*announcement // last UPnP description by IP; sweep goroutine only
+
+	activity  *activityLog
+	lastState map[string]string // guarded by mu; see traceState
 }
 
 // New creates an engine.
@@ -145,6 +148,7 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 		announced: map[string]*announcement{},
 		described: map[string]time.Time{},
 		upnp:      map[string]*announcement{},
+		activity:  newActivityLog(1000),
 	}
 }
 
@@ -264,6 +268,14 @@ func (e *Engine) networkChanged(ctx context.Context) bool {
 	return info.Key() != e.key
 }
 
+// dnsServer describes the resolver for log lines.
+func dnsServer(info *netinfo.Info) string {
+	if info != nil && len(info.DNS) > 0 {
+		return "the DNS server (" + info.DNS[0] + ")"
+	}
+	return "the DNS server"
+}
+
 func (e *Engine) currentInfo() *netinfo.Info {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -324,8 +336,10 @@ func (e *Engine) scan(ctx context.Context) (store.Network, *netinfo.Info, error)
 	agreed := e.status.AgreementAccepted
 	e.mu.Unlock()
 	if !agreed {
+		e.traceState("agent", "no-agreement", "warn", "Waiting for you to accept the agreement. Nothing is recorded or sent.")
 		return store.Network{}, info, nil
 	}
+	e.traceState("agent", "agreed", "ok", "Agreement accepted. Connected to %s via %s (%s).", info.Subnet(), info.Interface, info.IP)
 
 	entries, err := e.neighbours(ctx, info)
 	if err != nil {
@@ -362,12 +376,28 @@ func (e *Engine) scan(ctx context.Context) (store.Network, *netinfo.Info, error)
 
 	// Devices are only recorded once the user has chosen active or passive
 	// mode for this network.
+	modeKey := fmt.Sprintf("%d:%s", network.ID, network.Mode)
+	switch network.Mode {
+	case policy.ModePending:
+		e.traceState("mode", modeKey, "warn", "%s: waiting for your decision. Recording nothing, sending nothing.", network.Name)
+	case policy.ModeIgnored:
+		e.traceState("mode", modeKey, "info", "%s is not monitored. Recording nothing, sending nothing.", network.Name)
+	case policy.ModePassive:
+		e.traceState("mode", modeKey, "info", "%s is in passive mode: reading this computer's tables only, sending nothing.", network.Name)
+	case policy.ModeActive:
+		if e.cfg.Passive {
+			e.traceState("mode", modeKey, "info", "%s is set to active, but the agent runs with -passive: sending nothing.", network.Name)
+		} else {
+			e.traceState("mode", modeKey, "info", "%s is in active mode (you confirmed you're authorised): learning slowly.", network.Name)
+		}
+	}
 	if !policy.RecordsDevices(network.Mode) {
 		if network.Mode == policy.ModePending && joined {
 			e.hub.Publish(Message{Type: "network_needs_decision", NetworkID: network.ID, Detail: network.Name})
 		}
 		return network, info, nil
 	}
+	e.trace("refresh", "info", 0, "Read this computer's ARP table: %d neighbours on %s. Sent nothing.", len(entries), info.Subnet())
 
 	// Build observations: every ARP neighbour plus this machine itself.
 	observations := make([]store.DeviceObservation, 0, len(entries)+1)
@@ -385,7 +415,7 @@ func (e *Engine) scan(ctx context.Context) (store.Network, *netinfo.Info, error)
 		})
 	}
 
-	names := e.hostnames(ctx, ips)
+	names := e.hostnames(ctx, ips, info)
 	for _, o := range observations {
 		if o.Hostname == "" {
 			o.Hostname = names[o.IP]
@@ -436,7 +466,7 @@ func (e *Engine) neighbours(ctx context.Context, info *netinfo.Info) ([]arp.Entr
 
 // hostnames returns reverse-DNS names, only querying IPs that aren't
 // cached or whose cached answer has expired.
-func (e *Engine) hostnames(ctx context.Context, ips []net.IP) map[string]string {
+func (e *Engine) hostnames(ctx context.Context, ips []net.IP, info *netinfo.Info) map[string]string {
 	now := time.Now()
 	var stale []net.IP
 	for _, ip := range ips {
@@ -445,7 +475,12 @@ func (e *Engine) hostnames(ctx context.Context, ips []net.IP) map[string]string 
 		}
 	}
 	if len(stale) > 0 {
+		e.trace("dns", "info", len(stale), "Reverse DNS: asking %s about %d new address(es); %d answer(s) cached.",
+			dnsServer(info), len(stale), len(ips)-len(stale))
 		found := discovery.ReverseDNS(ctx, stale)
+		if ctx.Err() == nil {
+			e.trace("dns", "ok", 0, "Reverse DNS: %d name(s) found.", len(found))
+		}
 		if ctx.Err() == nil {
 			for _, ip := range stale {
 				e.names[ip.String()] = hostname{name: found[ip.String()], at: now}
@@ -466,6 +501,7 @@ func (e *Engine) event(ctx context.Context, networkID int64, deviceID *int64, ki
 		return
 	}
 	e.log.Info(detail)
+	e.trace("agent", "ok", 0, "%s", detail)
 	e.hub.Publish(Message{Type: kind, NetworkID: networkID, Detail: detail, At: ev.At})
 }
 

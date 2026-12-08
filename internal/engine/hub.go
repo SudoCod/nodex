@@ -10,6 +10,7 @@ type Message struct {
 	Type      string    `json:"type"` // "scan_started", "scan_complete", "scan_error", or a store event kind
 	NetworkID int64     `json:"network_id,omitempty"`
 	Detail    string    `json:"detail,omitempty"`
+	Line      *Line     `json:"line,omitempty"` // for Type "activity"
 	At        time.Time `json:"at"`
 }
 

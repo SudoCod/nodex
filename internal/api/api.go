@@ -36,6 +36,7 @@ func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbac
 
 	s.mux.HandleFunc("GET /api/status", s.status)
 	s.mux.HandleFunc("GET /api/graph", s.graph)
+	s.mux.HandleFunc("GET /api/activity", s.activity)
 	s.mux.HandleFunc("GET /api/networks", s.listNetworks)
 	s.mux.HandleFunc("GET /api/networks/{id}", s.getNetwork)
 	s.mux.HandleFunc("PATCH /api/networks/{id}", s.renameNetwork)
@@ -105,6 +106,13 @@ func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 		return 0, false
 	}
 	return id, true
+}
+
+// activity returns recent activity-console lines; ?after=ID returns only
+// newer ones.
+func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	s.writeJSON(w, s.engine.Activity(after))
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
