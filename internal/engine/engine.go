@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/SudoCod/nodex/internal/arp"
+	"github.com/SudoCod/nodex/internal/conns"
 	"github.com/SudoCod/nodex/internal/discovery"
 	"github.com/SudoCod/nodex/internal/mac"
 	"github.com/SudoCod/nodex/internal/netid"
@@ -84,6 +85,9 @@ type Status struct {
 	LastScan         time.Time     `json:"last_scan"`
 	LastError        string        `json:"last_error,omitempty"`
 	Sweep            SweepStatus   `json:"sweep"`
+	// RecordConnections is true when the user chose to record the remote
+	// hosts this computer talks to (off by default).
+	RecordConnections bool `json:"record_connections"`
 	// Upstream describes the path to the internet from local information;
 	// nil until the agreement is accepted.
 	Upstream *Upstream `json:"upstream"`
@@ -105,7 +109,8 @@ type Engine struct {
 	hub     *Hub
 	log     *slog.Logger
 	nudge   func(net.IP)
-	table   func(context.Context) ([]arp.Entry, error) // reads the OS ARP table; tests replace it
+	table   func(context.Context) ([]arp.Entry, error)  // reads the OS ARP table; tests replace it
+	conns   func(context.Context) ([]conns.Conn, error) // reads the OS connection table; tests replace it
 
 	refresh   chan struct{}
 	sweepKick chan struct{}
@@ -115,7 +120,8 @@ type Engine struct {
 	key    string // netinfo.Key of the last refreshed network
 	info   *netinfo.Info
 
-	names map[string]hostname // reverse-DNS cache by IP; refresh goroutine only
+	names     map[string]hostname // reverse-DNS cache by IP; refresh goroutine only
+	lastPrune time.Time           // last pruning of remote hosts; refresh goroutine only
 
 	ask        announcers
 	announceMu sync.Mutex
@@ -148,6 +154,7 @@ func New(cfg Config, st *store.Store, vendors *oui.DB, hub *Hub, log *slog.Logge
 		cfg: cfg, store: st, vendors: vendors, hub: hub, log: log,
 		nudge:     discovery.Nudge,
 		table:     arp.Table,
+		conns:     conns.Table,
 		refresh:   make(chan struct{}, 1),
 		sweepKick: make(chan struct{}, 1),
 		status:    Status{Passive: cfg.Passive, Sweep: SweepStatus{Rate: cfg.ProbeRate}},
@@ -210,6 +217,7 @@ func (e *Engine) Run(ctx context.Context) {
 	defer checkTicker.Stop()
 
 	e.loadAgreement(ctx)
+	e.loadRecordConnections(ctx)
 	e.refreshAndReport(ctx)
 	if !e.cfg.Passive {
 		go e.sweepLoop(ctx)
@@ -467,6 +475,9 @@ func (e *Engine) scan(ctx context.Context) (store.Network, *netinfo.Info, error)
 			e.event(ctx, network.ID, &dev.ID, store.EventDeviceIPChanged,
 				fmt.Sprintf("%s moved from %s to %s", describe(dev), change.OldIP, dev.IP))
 		}
+	}
+	if e.recordingConnections() {
+		e.recordRemoteHosts(ctx, network, info, now)
 	}
 	return network, info, nil
 }

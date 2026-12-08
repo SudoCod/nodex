@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SudoCod/nodex/internal/arp"
+	"github.com/SudoCod/nodex/internal/conns"
 	"github.com/SudoCod/nodex/internal/mdns"
 	"github.com/SudoCod/nodex/internal/netbios"
 	"github.com/SudoCod/nodex/internal/netinfo"
@@ -23,6 +24,7 @@ func testEngine(cfg Config) *Engine {
 	e := New(cfg, nil, nil, NewHub(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.nudge = func(net.IP) { panic("test sent a real probe; set e.nudge") }
 	e.table = func(context.Context) ([]arp.Entry, error) { return nil, nil }
+	e.conns = func(context.Context) ([]conns.Conn, error) { return nil, nil }
 	e.ask = announcers{
 		browse: func(context.Context, mdns.Options) (map[string]*mdns.Device, int, error) { return nil, 0, nil },
 		search: func(context.Context, ssdp.Options) (map[string]*ssdp.Response, int, error) { return nil, 0, nil },

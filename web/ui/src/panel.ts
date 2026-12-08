@@ -1,5 +1,5 @@
 // The details panel shown when something in the world is clicked.
-import { api, displayName, isOnline, isSet, natLabel, serviceLabel, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
+import { api, displayName, isOnline, isSet, natLabel, portLabel, serviceLabel, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
 import { hex, typeColor, typeName, typeOrder } from "./theme";
@@ -241,7 +241,43 @@ function upstreamSection(graph: Graph): Node[] {
   return out;
 }
 
-export function internetPanel(graph: Graph): HTMLElement {
+function remoteHostsSection(graph: Graph, actions: PanelActions): Node[] {
+  const s = graph.status;
+  if (!s.agreement_accepted) return [];
+  const toggle = h("button", {
+    class: "ghost",
+    type: "button",
+    onclick: async () => {
+      if (s.record_connections && !confirm("Stop recording and delete every internet host recorded so far?")) return;
+      await api.setRecordConnections(!s.record_connections);
+      actions.renamed(); // reload
+    },
+  }, s.record_connections ? "Stop recording" : "Record them");
+  const out: Node[] = [h("h3", {}, "Internet hosts this computer talks to")];
+  if (!s.record_connections) {
+    out.push(
+      h("p", { class: "note" }, "Off. When on, Nodex reads this computer's own connection table (like netstat) every refresh and remembers which internet hosts it talked to, on which ports, while on each network. That is close to a record of where you go online, so it stays off unless you turn it on, and turning it off deletes it. It sends nothing; on active networks it also looks up the hosts' names."),
+      toggle,
+    );
+    return out;
+  }
+  const list = h("ul", { class: "timeline" }, h("li", { class: "note" }, "Loading…"));
+  if (s.current_network_id) {
+    api.remoteHosts(s.current_network_id, 50).then((hosts) => {
+      list.replaceChildren(...(hosts.length
+        ? hosts.map((r) => h("li", {},
+          h("time", {}, `${ago(r.last_seen)} · ${r.services.map(portLabel).join(", ")}`),
+          r.hostname ? h("span", {}, r.hostname, " ", mono(r.ip)) : mono(r.ip)))
+        : [h("li", { class: "note" }, "None yet on this network.")]));
+    }).catch(() => list.replaceChildren(h("li", { class: "note" }, "Could not load hosts.")));
+  } else {
+    list.replaceChildren(h("li", { class: "note" }, "Not on a recorded network."));
+  }
+  out.push(list, toggle);
+  return out;
+}
+
+export function internetPanel(graph: Graph, actions: PanelActions): HTMLElement {
   const s = graph.status;
   const c = s.connection;
   const devices = graph.networks.reduce((sum, n) => sum + n.devices.length, 0);
@@ -259,6 +295,7 @@ export function internetPanel(graph: Graph): HTMLElement {
       ["DNS", c.dns?.length ? mono(c.dns.join(", ")) : null],
     ]) : h("p", { class: "note" }, s.last_error ? `Not connected: ${s.last_error}` : "No active network."),
     ...upstreamSection(graph),
+    ...remoteHostsSection(graph, actions),
     h("h3", {}, "Agent"),
     facts([
       ["Agreement", s.agreement_accepted ? "Accepted" : "Not accepted: Nodex is idle"],

@@ -209,3 +209,42 @@ func TestForcedPassiveRefusesActive(t *testing.T) {
 		t.Errorf("got %d, want 409", rec.Code)
 	}
 }
+
+func TestRecordConnections(t *testing.T) {
+	s := newServer(t)
+	ctx := t.Context()
+	n, _, _ := s.store.UpsertNetwork(ctx, store.NetworkObservation{Fingerprint: "f", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	const url = "/api/settings/record-connections"
+
+	if rec := send(s, "PUT", url, `{"enabled":true}`); rec.Code != http.StatusForbidden {
+		t.Errorf("before agreement: got %d", rec.Code)
+	}
+	s.engine.SetAgreement(true)
+	if rec := send(s, "PUT", url, `{"enabled":true}`); rec.Code != http.StatusOK || !s.engine.Status().RecordConnections {
+		t.Fatalf("enable: %d %s", rec.Code, rec.Body.String())
+	}
+	if v, _, _ := s.store.Setting(ctx, engine.RecordConnectionsKey); v != "1" {
+		t.Errorf("setting not stored: %q", v)
+	}
+
+	_ = s.store.UpsertRemoteHost(ctx, n.ID, "198.51.100.20", "www.example.com", []string{"443"}, time.Now())
+	rec := send(s, "GET", "/api/networks/"+strconv.FormatInt(n.ID, 10)+"/remote-hosts", "")
+	var hosts []store.RemoteHost
+	if err := json.Unmarshal(rec.Body.Bytes(), &hosts); err != nil || len(hosts) != 1 || hosts[0].Hostname != "www.example.com" {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(s, "GET", "/api/networks/999/remote-hosts", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown network: %d", rec.Code)
+	}
+
+	// Turning it off forgets everything recorded.
+	if rec := send(s, "PUT", url, `{"enabled":false}`); rec.Code != http.StatusOK || s.engine.Status().RecordConnections {
+		t.Fatalf("disable: %d", rec.Code)
+	}
+	if hosts, _ := s.store.ListRemoteHosts(ctx, n.ID, 10); len(hosts) != 0 {
+		t.Errorf("disabling kept %d hosts", len(hosts))
+	}
+	if rec := send(s, "PUT", url, `not json`); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad body: %d", rec.Code)
+	}
+}

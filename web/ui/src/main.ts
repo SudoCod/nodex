@@ -200,7 +200,7 @@ function renderPanel(force = true): void {
   let body: HTMLElement | null = null;
   const sel = selection;
   if (sel.kind === "internet") {
-    body = internetPanel(graph);
+    body = internetPanel(graph, actions);
   } else {
     const n = graph.networks.find((x) => x.id === sel.networkId);
     if (n && sel.kind === "network") {

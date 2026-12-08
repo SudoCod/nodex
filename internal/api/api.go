@@ -47,6 +47,8 @@ func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbac
 	s.mux.HandleFunc("DELETE /api/consent", s.withdrawConsent)
 	s.mux.HandleFunc("GET /api/networks/{id}/devices", s.listDevices)
 	s.mux.HandleFunc("GET /api/networks/{id}/events", s.listEvents)
+	s.mux.HandleFunc("GET /api/networks/{id}/remote-hosts", s.listRemoteHosts)
+	s.mux.HandleFunc("PUT /api/settings/record-connections", s.setRecordConnections)
 	s.mux.HandleFunc("POST /api/scan", s.scan)
 	s.mux.HandleFunc("GET /api/stream", s.stream)
 	s.mux.Handle("GET /", http.FileServerFS(ui))
@@ -264,6 +266,64 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, events)
+}
+
+func (s *Server) listRemoteHosts(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	limit := 200
+	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 && v <= 1000 {
+		limit = v
+	}
+	if _, err := s.store.GetNetwork(r.Context(), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	hosts, err := s.store.ListRemoteHosts(r.Context(), id, limit)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, hosts)
+}
+
+// setRecordConnections turns recording of remote hosts on or off. Turning
+// it off deletes every remote host recorded so far.
+func (s *Server) setRecordConnections(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	if !s.engine.Status().AgreementAccepted {
+		http.Error(w, "accept the agreement first", http.StatusForbidden)
+		return
+	}
+	ctx := r.Context()
+	if body.Enabled {
+		if err := s.store.SetSetting(ctx, engine.RecordConnectionsKey, "1", time.Now()); err != nil {
+			s.fail(w, err)
+			return
+		}
+	} else {
+		if err := s.store.DeleteSetting(ctx, engine.RecordConnectionsKey); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if err := s.store.DeleteAllRemoteHosts(ctx); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	s.engine.SetRecordConnections(body.Enabled)
+	s.log.Info("remote host recording changed", "enabled", body.Enabled)
+	s.writeJSON(w, struct {
+		Enabled bool `json:"enabled"`
+	}{body.Enabled})
 }
 
 func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
