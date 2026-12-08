@@ -1,12 +1,25 @@
 # Nodex
 
-**Nodex learns every network you connect to.**
+[![CI](https://github.com/SudoCod/nodex/actions/workflows/ci.yml/badge.svg)](https://github.com/SudoCod/nodex/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
+**Nodex learns every network you connect to, and shows it to you as a 3D world.**
 
 Nodex is a cross-platform network discovery app. It runs as a small local agent on your computer and gives you a web dashboard on `localhost`. Each time you join a network, Nodex recognises it, finds the devices on it, gathers what it can about each one, and remembers it all. When you come back to a network, you see what changed since your last visit.
 
-> ⚠️ **Status:** early development. Working today: network fingerprinting, ARP-based discovery
-> (subnet sweep + OS ARP table), vendor lookup, reverse DNS, history and change events, and a live
-> 3D dashboard. Everything else below is planned.
+> ⚠️ **Status:** early development. See the [roadmap](#roadmap) for what works today and
+> what's planned.
+
+## Quick start
+
+```sh
+git clone https://github.com/SudoCod/nodex.git
+cd nodex
+go build -o nodex ./cmd/nodex
+./nodex
+```
+
+Open **http://127.0.0.1:7878**. No root or admin rights are needed.
 
 ---
 
@@ -166,21 +179,46 @@ Requests other than `GET` must send an `X-Nodex` header.
 Without these, Nodex still runs and uses only the unprivileged probes. Everything in the current
 version works without elevated privileges.
 
+## Roadmap
+
+**Working today**
+
+- [x] Network detection and fingerprinting (Linux, macOS, Windows)
+- [x] Device discovery from a subnet sweep and the OS ARP table
+- [x] Vendor lookup (IEEE OUI), reverse DNS, randomized-MAC detection
+- [x] Device type and connection guesses (Wi-Fi, wired)
+- [x] History: first seen, last seen, change events per network
+- [x] 3D dashboard with live updates
+- [x] Passive mode
+
+**Next**
+
+- [ ] mDNS / Bonjour and SSDP / UPnP probes for names, models and services
+- [ ] NetBIOS / LLMNR names
+- [ ] Port scan and banner grabbing for services
+- [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
+- [ ] Access token for exposing the dashboard to other machines
+- [ ] Listening on several addresses at once (for example localhost and Tailscale)
+- [ ] Release binaries for each platform
+
 ## Security and responsible use
 
 - The dashboard binds to `127.0.0.1` by default and rejects requests whose `Host` isn't a loopback
-  name, which blocks DNS-rebinding attacks. Access tokens are planned for when it can be exposed
-  to other machines.
+  name, which blocks DNS-rebinding attacks.
+- If you bind it to another address with `-addr` (for example a Tailscale IP), anyone who can reach
+  that address can see the dashboard: there's no login yet. Never bind it to a LAN or public
+  address you don't trust.
 - The database holds a map of every network you have visited. Treat it as sensitive.
 - **Only actively scan networks you own or are authorised to test.** On public, hotel or corporate networks, use passive mode. Port scanning can break acceptable-use policies and, in some places, the law.
 
 ## Contributing
 
-Development happens on forks, with changes merged back through pull requests:
+Contributions are welcome. Development happens on forks, with changes merged back through pull
+requests to `SudoCod/nodex:main`.
 
-1. Fork `SudoCod/nodex`.
-2. Create a feature branch: `git checkout -b feature/my-change`.
-3. Commit, push to your fork, and open a pull request against `SudoCod/nodex:main`.
+Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first. It covers the required tools (Go 1.26+, and
+Node.js 20+ for dashboard work), the branch workflow, the checks every pull request must pass, and
+the rules for discovery probes and test data.
 
 ## License
 
