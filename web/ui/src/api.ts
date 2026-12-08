@@ -109,10 +109,21 @@ export interface NodexEvent {
   at: string;
 }
 
+export interface ActivityLine {
+  id: number;
+  at: string;
+  op: string;
+  level: "info" | "detail" | "ok" | "warn";
+  text: string;
+  /** Packets or requests this step sent on the network. */
+  sent?: number;
+}
+
 export interface LiveMessage {
   type: string;
   network_id?: number;
   detail?: string;
+  line?: ActivityLine;
   at: string;
 }
 
@@ -132,6 +143,7 @@ export const api = {
     request<NodexEvent[]>(`/api/networks/${networkId}/events?limit=${limit}`),
   scan: () => request<void>("/api/scan", { method: "POST" }),
   consent: () => request<Consent>("/api/consent"),
+  activity: (after = 0) => request<ActivityLine[]>(`/api/activity?after=${after}`),
   accept: (version: string) =>
     request<Consent>("/api/consent", {
       method: "POST",

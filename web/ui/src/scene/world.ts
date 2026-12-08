@@ -188,6 +188,9 @@ export class World {
       this.rebuildUplinks();
     }
 
+    // With a single network its name is already in the top bar.
+    for (const c of this.clusters.values()) c.setLabelVisible(this.clusters.size > 1);
+
     this.hitTargets = [this.globe.hit, ...[...this.clusters.values()].flatMap((c) => c.hitTargets())];
     this.applySelection();
 
@@ -388,7 +391,7 @@ export class World {
         const d = this.camera.position.distanceTo(node.root.getWorldPosition(tmp));
         const pinned = node.device.is_gateway || node.device.is_self || node.labelEl.classList.contains("selected")
           || node.labelEl.classList.contains("hovered");
-        const opacity = pinned ? (d < 90 ? 1 : 0) : Math.max(0, Math.min(1, (20 - d) / 6));
+        const opacity = pinned ? (d < 90 ? 1 : 0) : Math.max(0, Math.min(1, (15 - d) / 5));
         node.labelEl.style.opacity = String(opacity);
         node.labelEl.style.visibility = opacity > 0.01 ? "visible" : "hidden";
       }

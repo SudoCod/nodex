@@ -1,7 +1,8 @@
 import "./style.css";
-import { api, displayName, isOnline, type Consent, type Graph, type LiveMessage, type Network } from "./api";
+import { api, displayName, type Consent, type Graph, type LiveMessage, type Network } from "./api";
+import { initConsole, onActivity, setConsoleStatus } from "./console";
 import { modalOpen, modeLabel, showAgreement, showLegal, showNetworkMode } from "./consent";
-import { $, ago, h } from "./dom";
+import { $, h } from "./dom";
 import { devicePanel, internetPanel, networkPanel, type PanelActions } from "./panel";
 import { World, type Selection } from "./scene/world";
 import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
@@ -30,13 +31,13 @@ async function refresh(): Promise<void> {
   try {
     graph = await api.graph();
   } catch (err) {
-    setConnection(`Agent unreachable`, "");
+    setStatus("offline", "Agent unreachable", "", "The Nodex agent isn't responding.");
     console.error(err);
     return;
   }
   world.update(graph);
-  renderConnection();
-  renderMode();
+  renderStatus();
+  setConsoleStatus(graph.status);
   renderNetworks();
   renderLegend();
   renderPanel(false);
@@ -52,7 +53,7 @@ async function loadConsent(): Promise<void> {
     console.error(err);
     return;
   }
-  renderMode();
+  renderStatus();
   promptIfNeeded();
 }
 
@@ -89,116 +90,85 @@ function changeMode(n: Network): void {
   showNetworkMode(n, { isNew: false, forcedPassive: consent.forced_passive, onDone: () => scheduleRefresh(0) });
 }
 
-function renderMode(): void {
-  const el = $("#mode");
+function setStatus(state: string, net: string, mode: string, title: string): void {
+  const el = $("#status");
+  el.className = `status-pill ${state}`;
+  el.querySelector(".net")!.textContent = net;
+  const m = el.querySelector(".mode")!;
+  m.textContent = mode;
+  (m as HTMLElement).hidden = !mode;
+  el.title = title;
+}
+
+/** One pill: which network this computer is on, and what Nodex may do there. */
+function renderStatus(): void {
   const s = graph?.status;
-  el.className = "mode-chip";
+  const scan = $("#scan") as HTMLButtonElement;
+  scan.disabled = !!s?.scanning;
+  scan.classList.toggle("busy", !!s?.scanning);
+
+  const c = s?.connection;
+  const net = c ? c.ssid || c.interface : s?.last_error ? "Offline" : "Looking for a network…";
   if (!consent?.accepted) {
-    el.classList.add("pending");
-    el.replaceChildren(h("i"), "Agreement needed");
-    el.title = "Nodex is idle until you accept the terms.";
-    return;
+    return setStatus("pending", net, "Agreement needed", "Nodex is idle until you accept the terms. Click to read them.");
   }
   const n = currentNetwork();
-  if (!s || !n) {
-    el.replaceChildren(h("i"), s?.connection ? "Waiting…" : "No network");
-    el.title = "";
-    return;
-  }
-  const mode = n.mode;
-  el.classList.add(mode || "pending");
+  if (!s || !n) return setStatus(c ? "idle" : "offline", net, "", c ? `${c.ip} on ${c.interface}` : "");
+
   const sw = s.sweep;
-  const learning = mode === "active" && sw.active && sw.total > 0;
-  el.replaceChildren(h("i"), learning ? `Learning ${Math.round((sw.done / sw.total) * 100)}%` : modeLabel[mode]);
-  el.title = {
-    "": "Nodex is waiting for you to decide what it may do on this network. Click to choose.",
-    active: learning
-      ? `Gently probing: ${sw.done}/${sw.total} addresses, at most ${sw.rate} per second. Click to change.`
-      : `Active discovery, at most ${sw.rate} probes per second${sw.last_pass && !sw.last_pass.startsWith("0001") ? `; last pass ${ago(sw.last_pass)}` : ""}. Click to change.`,
-    passive: "Passive mode: Nodex sends nothing on this network, it only reads what this computer already knows. Click to change.",
-    ignored: "Nodex records nothing about this network. Click to change.",
-  }[mode];
-}
-
-// ---------------------------------------------------------- connection
-
-function setConnection(html: string | Node, state: "" | "live" | "scanning"): void {
-  const el = $("#connection");
-  el.className = `connection ${state}`;
-  el.querySelector(".text")!.replaceChildren(html);
-}
-
-function renderConnection(): void {
-  if (!graph) return;
-  const s = graph.status;
-  const c = s.connection;
-  const scan = $("#scan") as HTMLButtonElement;
-  scan.disabled = s.scanning;
-  scan.classList.toggle("busy", s.scanning);
-  scan.querySelector("span")!.textContent = s.scanning ? "Scanning" : "Scan";
-
-  if (!c) {
-    setConnection(s.last_error ? `Offline · ${s.last_error}` : "Looking for a network…", s.scanning ? "scanning" : "");
-    return;
-  }
-  const text = h("span", {},
-    c.ssid ? "Wi-Fi " : "Wired ",
-    h("b", {}, c.ssid || c.interface),
-    ` · ${c.ip}`,
-  );
-  setConnection(text, s.scanning || s.sweep.active ? "scanning" : "live");
+  const learning = n.mode === "active" && sw.active && sw.total > 0;
+  const mode = learning ? `Learning ${Math.round((sw.done / sw.total) * 100)}%` : modeLabel[n.mode];
+  const where = `${c ? `${c.ip} on ${c.interface}` : n.subnet}.`;
+  const title = {
+    "": `${where} Nodex is waiting for you to decide what it may do here. Click to choose.`,
+    active: `${where} Active discovery, at most ${sw.rate} probes per second. Click to change.`,
+    passive: `${where} Passive: Nodex sends nothing here, it only reads what this computer already knows. Click to change.`,
+    ignored: `${where} Nodex records nothing about this network. Click to change.`,
+  }[n.mode];
+  setStatus(learning ? "learning" : n.mode || "pending", n.name, mode, title);
 }
 
 // ------------------------------------------------------------ networks
 
+/** Other known networks, as small chips. Hidden when there's only one. */
 function renderNetworks(): void {
   const nav = $("#networks");
   nav.replaceChildren();
-  if (!graph) return;
+  if (!graph || graph.networks.length < 2) return;
   for (const n of graph.networks) {
     const current = n.id === graph.status.current_network_id;
-    const online = n.devices.filter((d) => isOnline(d, n)).length;
-    const counts = new Map<string, number>();
-    for (const d of n.devices) counts.set(d.type, (counts.get(d.type) ?? 0) + 1);
     nav.append(h("button", {
-      class: `net-card${current ? " current" : ""}`,
+      class: `net-chip${current ? " current" : ""}`,
       type: "button",
+      title: `${n.subnet} · ${n.devices.length} devices`,
       onclick: () => select({ kind: "network", networkId: n.id }),
-    },
-    h("div", { class: "title" }, n.name, current ? h("span", { class: "badge" }, "Here") : null),
-    h("div", { class: "meta" }, `${n.subnet} · ${online} online · ${n.devices.length} known`),
-    h("div", { class: "bar" }, ...[...counts.entries()].map(([t, c]) =>
-      h("span", { style: `width:${(c / n.devices.length) * 100}%;background:${hex(typeColor[t as keyof typeof typeColor])}` }))),
-    ));
+    }, n.name));
   }
 }
 
 // -------------------------------------------------------------- legend
 
-let legendCollapsed = localStorage.getItem("nodex.legend") === "collapsed";
 function renderLegend(): void {
   const el = $("#legend");
-  el.classList.toggle("collapsed", legendCollapsed);
   const present = new Set(graph?.networks.flatMap((n) => n.devices.map((d) => d.type)) ?? []);
   const types = (["router", ...typeOrder] as const).filter((t) => present.has(t));
   el.replaceChildren(
-    h("h4", {
-      title: "Show or hide the legend",
-      onclick: () => {
-        legendCollapsed = !legendCollapsed;
-        localStorage.setItem("nodex.legend", legendCollapsed ? "collapsed" : "open");
-        renderLegend();
-      },
-    }, legendCollapsed ? "Legend ▸" : "Legend ▾"),
+    h("h4", {}, types.length ? "Devices" : "Connections"),
     ...types.map((t) => h("div", { class: "item" },
       h("span", { class: "sw", style: `background:${hex(typeColor[t])};color:${hex(typeColor[t])}` }), typeName[t])),
-    h("h4", {}, "Connections"),
+    ...(types.length ? [h("h4", {}, "Connections")] : []),
     h("div", { class: "item" }, h("span", { class: "line wifi" }), "Wi-Fi"),
     h("div", { class: "item" }, h("span", { class: "line wired" }), "Cable"),
     h("div", { class: "item" }, h("span", { class: "line unknown" }), "Unknown"),
     h("div", { class: "item" }, h("span", { class: "sw", style: `background:${hex(colors.online)};color:${hex(colors.online)};border-radius:50%` }), "Online"),
   );
 }
+
+$("#legend-btn").addEventListener("click", () => {
+  const el = $("#legend");
+  el.hidden = !el.hidden;
+  $("#legend-btn").classList.toggle("active", !el.hidden);
+});
 
 // --------------------------------------------------------------- panel
 
@@ -258,7 +228,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && document.activeElement !== $("#search")) select(null);
   if (e.key === "/" && document.activeElement !== $("#search")) {
     e.preventDefault();
-    $("#search").focus();
+    openSearch();
   }
 });
 
@@ -319,7 +289,19 @@ searchInput.addEventListener("input", () => {
   active = 0;
   renderResults();
 });
-searchInput.addEventListener("blur", () => setTimeout(() => (results.hidden = true), 100));
+function openSearch(): void {
+  $("#search-box").classList.add("open");
+  searchInput.focus();
+}
+$("#search-btn").addEventListener("click", () => {
+  if ($("#search-box").classList.contains("open") && !searchInput.value) {
+    $("#search-box").classList.remove("open");
+  } else openSearch();
+});
+searchInput.addEventListener("blur", () => setTimeout(() => {
+  results.hidden = true;
+  if (!searchInput.value) $("#search-box").classList.remove("open");
+}, 150));
 searchInput.addEventListener("keydown", (e) => {
   const items = matches();
   if (e.key === "ArrowDown") active = Math.min(items.length - 1, active + 1);
@@ -336,7 +318,7 @@ searchInput.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------- buttons
 
 $("#overview").addEventListener("click", () => select({ kind: "internet" }));
-$("#mode").addEventListener("click", () => {
+$("#status").addEventListener("click", () => {
   const n = currentNetwork();
   if (!consent?.accepted || !n) return promptIfNeeded();
   changeMode(n);
@@ -366,10 +348,13 @@ function toast(text: string, kind: "" | "new" | "error" = "", onClick?: () => vo
 
 function onLive(m: LiveMessage): void {
   switch (m.type) {
+    case "activity":
+      if (m.line) onActivity(m.line);
+      return; // high-volume: don't refresh the whole graph
     case "scan_started":
       if (graph) {
         graph.status.scanning = true;
-        renderConnection();
+        renderStatus();
       }
       return;
     case "device_new":
@@ -381,8 +366,8 @@ function onLive(m: LiveMessage): void {
       toast(m.detail ?? m.type);
       break;
     case "sweep_started":
-      toast("Learning this network slowly in the background");
-      break;
+    case "sweep_complete":
+      break; // shown in the activity console
     case "mode_changed":
       toast(m.detail ?? "Discovery mode changed");
       break;
@@ -396,4 +381,11 @@ function onLive(m: LiveMessage): void {
 api.stream(onLive, () => scheduleRefresh(0));
 void loadConsent().then(() => refresh());
 setInterval(() => void refresh(), 30_000);
-setTimeout(() => $("#hint").classList.add("gone"), 9000);
+initConsole();
+
+// Show the controls hint only on the first visit.
+if (!localStorage.getItem("nodex.hint")) {
+  localStorage.setItem("nodex.hint", "seen");
+  $("#hint").hidden = false;
+  setTimeout(() => $("#hint").classList.add("gone"), 9000);
+}

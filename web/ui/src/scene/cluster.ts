@@ -318,6 +318,12 @@ export class Cluster {
     }
   }
 
+  /** Hide the big network name, e.g. when it's the only network. */
+  setLabelVisible(on: boolean): void {
+    // The label renderer controls style.display itself, so use a class.
+    this.labelEl.classList.toggle("hidden", !on);
+  }
+
   setPlatformHighlight(on: boolean): void {
     this.platform?.setHighlight(on);
   }

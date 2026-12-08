@@ -100,6 +100,9 @@ Nodex learns slowly. It must never flood a network.
   multicast listeners) without a design discussion. Engine code reaches the network through the
   injectable `e.nudge` and `e.ask` functions; tests must replace them (see `testEngine`).
 - Never record serial numbers or other unique hardware identifiers beyond the MAC address.
+- Everything that puts a packet or request on the network **MUST** be reported to the activity
+  console with `e.trace(op, "detail", n, ...)`, where `n` is the number actually sent, *after*
+  sending. Users rely on the console to see exactly what Nodex does (`internal/engine/activity.go`).
 - Skip hosts already in the OS ARP table. Cache results (see the hostname cache in
   `internal/engine`) and don't ask again until they're stale.
 - Refreshes (`-interval`) **MUST NOT** send packets; they only read local OS state.

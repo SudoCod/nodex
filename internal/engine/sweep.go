@@ -79,6 +79,21 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 	})
 	e.hub.Publish(Message{Type: "sweep_started"})
 	e.log.Info("learning network", "addresses", len(hosts), "probes_per_second", e.cfg.ProbeRate)
+	e.trace("sweep", "info", 0, "Learning pass started on %s: %d addresses, at most %g probe(s) per second.",
+		info.Subnet(), len(hosts), e.cfg.ProbeRate)
+	stopped := ""
+	stop := func() bool {
+		switch {
+		case e.currentKey() != info.Key():
+			stopped = "this computer moved to another network"
+		case !e.sweepAllowed():
+			stopped = "active discovery is no longer allowed on this network"
+		default:
+			return false
+		}
+		cancel()
+		return true
+	}
 
 	// Ask devices to describe themselves (a few mDNS/SSDP packets), then
 	// probe quiet addresses.
@@ -87,28 +102,38 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 		e.triggerRefresh()
 	}
 
+	skipped := 0
+	for _, ip := range hosts {
+		if known[ip.String()] {
+			skipped++
+		}
+	}
+	if skipped > 0 {
+		e.trace("sweep", "info", 0, "Skipping %d address(es) this computer already knows.", skipped)
+	}
+
 	sent := discovery.Trickle(ctx, hosts, e.cfg.ProbeRate,
 		func(ip net.IP) bool { return known[ip.String()] },
 		func(ip net.IP) {
 			// Last check before anything leaves this machine.
-			if !e.sweepAllowed() || e.currentKey() != info.Key() {
-				cancel()
+			if stop() {
 				return
 			}
 			e.nudge(ip)
 			e.setSweep(func(s *SweepStatus) { s.Probes++ })
+			e.trace("probe", "detail", 1, "UDP → %s:9  empty packet, so the OS asks who has this address", ip)
 		},
 		func(done, total int) {
 			e.setSweep(func(s *SweepStatus) { s.Done = done })
 			// Stop at once if the user switched to passive, withdrew the
 			// agreement, or the machine moved to another network.
-			if !e.sweepAllowed() || e.currentKey() != info.Key() {
-				cancel()
+			if stop() {
 				return
 			}
 			if done%32 != 0 {
 				return
 			}
+			e.trace("sweep", "info", 0, "Progress: %d/%d addresses checked.", done, total)
 			// Pick up devices found so far, and don't probe hosts that
 			// have appeared in the meantime.
 			known = e.knownIPs(ctx)
@@ -122,6 +147,13 @@ func (e *Engine) sweepPass(ctx context.Context, info *netinfo.Info) {
 	})
 	e.triggerRefresh()
 	e.hub.Publish(Message{Type: "sweep_complete"})
+	took := time.Since(start).Round(time.Second)
+	if stopped != "" {
+		e.trace("sweep", "warn", 0, "Pass stopped after %d probe(s): %s.", sent, stopped)
+	} else if ctx.Err() == nil {
+		e.trace("sweep", "ok", 0, "Pass finished: %d probe(s) in %s. Quiet until the next pass at %s.",
+			sent, took, time.Now().Add(e.cfg.SweepEvery).Format("15:04"))
+	}
 	e.log.Info("sweep pass finished", "probes", sent, "skipped", len(hosts)-sent,
 		"took", time.Since(start).Round(time.Second), "next_in", e.cfg.SweepEvery)
 }
