@@ -2,7 +2,7 @@
 import { api, countryName, displayName, isOnline, isSet, natLabel, ownerLabel, portLabel, serviceLabel, type Owner, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
-import { asList, findRemoteHost, hostTitle } from "./remote";
+import { asList, findRemoteHost, hostTitle, isRouter } from "./remote";
 import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
 
 export interface PanelActions {
@@ -431,7 +431,7 @@ export function remoteHostPanel(n: Network, deviceId: number, graph: Graph, all:
   if (!x) return null;
   const localNames = x.networks.map((id) => graph.networks.find((l) => l.id === id)?.name).filter(Boolean) as string[];
   return h("div", {},
-    kind(x.hop ? "Router on your route" : "Internet host", x.hop ? colors.hop : colors.remote),
+    kind(isRouter(x) ? "Router on your route" : "Internet host", isRouter(x) ? colors.hop : colors.remote),
     h("h2", {}, hostTitle(x)),
     h("div", { class: "sub" }, `${n.name}${x.network ? ` · AS${x.network.asn}` : ""}`),
     facts([

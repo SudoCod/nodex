@@ -7,14 +7,16 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
-import type { Graph, Network, RemoteLink } from "../api";
+import type { Graph, Network, RemoteHostInfo, RemoteLink } from "../api";
 import { colors } from "../theme";
 import { Cluster } from "./cluster";
 import { layoutNetworks } from "./layout";
 import { uplink, type Link } from "./links";
 import { floor, globe, starfield } from "./scenery";
 import { RoutePath } from "./route";
+import { TRANSIT_ID } from "../remote";
 import { RouteWeb, type WebStep } from "./web";
+import { TransitLayer } from "./transit";
 
 export type Selection =
   | { kind: "device"; networkId: number; deviceId: number }
@@ -56,6 +58,7 @@ export class World {
   private readonly uplinks: Link[] = [];
   private readonly route = new RoutePath();
   private readonly web = new RouteWeb();
+  private readonly transit = new TransitLayer();
   private links: RemoteLink[] = [];
   private remote: Network[] = [];
   private graph: Graph | null = null;
@@ -121,7 +124,7 @@ export class World {
     rim.position.set(-30, 12, -25);
     this.scene.add(rim);
 
-    this.scene.add(starfield(), floor(), this.globe.group, this.route.group, this.web.group);
+    this.scene.add(starfield(), floor(), this.globe.group, this.route.group, this.web.group, this.transit.group);
 
     this.selectionRing = new THREE.Mesh(
       new THREE.TorusGeometry(1.35, 0.04, 8, 96),
@@ -155,9 +158,10 @@ export class World {
   // ---------------------------------------------------------------- data
 
   /** Organisations beyond the gateway, drawn like networks on an outer, raised ring. */
-  setRemote(networks: Network[], links: RemoteLink[] = []): void {
+  setRemote(networks: Network[], links: RemoteLink[] = [], transit: Network | null = null): void {
     this.remote = networks;
     this.links = links;
+    this.transit.sync(transit);
     if (this.graph) this.update(this.graph);
   }
 
@@ -217,8 +221,9 @@ export class World {
     // With a single network its name is already in the top bar.
     for (const c of this.clusters.values()) c.setLabelVisible(c.id < 0 || local.length > 1);
 
+    this.layoutTransit(layout.ringRadius, farLayout.ringRadius);
     this.updateRoute();
-    this.hitTargets = [this.globe.hit, ...[...this.clusters.values()].flatMap((c) => c.hitTargets())];
+    this.hitTargets = [this.globe.hit, ...this.transit.hitTargets(), ...[...this.clusters.values()].flatMap((c) => c.hitTargets())];
     this.applySelection();
 
     // Fly to the current network the first time there is one to show
@@ -239,7 +244,95 @@ export class World {
   }
 
   /** Where a route point is drawn: a local router ("gateway:<id>") or a remote host by IP. */
-  private pointFor(id: string): THREE.Vector3 | null {
+  /**
+   * Places each transit router along the routes it's on: between the
+   * nearest identified points before and after it on each route, at its
+   * step's share of the way, on the transit layer's height. A router on
+   * several routes sits at the average.
+   */
+  private layoutTransit(localRing: number, remoteRing: number): void {
+    const transitIPs = new Set(this.transit.nodes.keys());
+    if (!transitIPs.size) {
+      this.transit.setRing(0, 0);
+      return;
+    }
+    const chains: string[][] = [];
+    const defaultPath: { hop: number; ip: string }[] = [];
+    const hosts = [...this.clusters.values()].filter((c) => c.id < 0).flatMap((c) => c.network.remote?.hosts ?? []);
+    for (const h of [...hosts, ...(this.transit.network?.remote?.hosts ?? [])]) {
+      if (h.route?.length) {
+        const local = h.networks.find((n) => this.clusters.has(n)) ?? this.currentId;
+        chains.push([`gateway:${local}`, ...h.route, h.ip]);
+      }
+      if (h.hop && h.networks.includes(this.currentId)) defaultPath.push({ hop: h.hop, ip: h.ip });
+    }
+    if (defaultPath.length) {
+      defaultPath.sort((a, b) => a.hop - b.hop);
+      chains.push([`gateway:${this.currentId}`, ...defaultPath.map((h) => h.ip)]);
+    }
+
+    const sum = new Map<string, { p: THREE.Vector3; n: number }>();
+    for (const chain of chains) {
+      for (let i = 0; i < chain.length; i++) {
+        if (!transitIPs.has(chain[i])) continue;
+        let j = i - 1;
+        while (j >= 0 && transitIPs.has(chain[j])) j--;
+        let k = i + 1;
+        while (k < chain.length && transitIPs.has(chain[k])) k++;
+        const a = j >= 0 ? this.pointFor(chain[j], false) : null;
+        const b = k < chain.length ? this.pointFor(chain[k], false) : null;
+        let p: THREE.Vector3 | null = null;
+        if (a && b) p = a.clone().lerp(b, (i - j) / (k - j));
+        else if (a) p = a.clone().multiplyScalar(1.4);
+        else if (b) p = b.clone().multiplyScalar(0.7);
+        if (!p) continue;
+        const e = sum.get(chain[i]) ?? { p: new THREE.Vector3(), n: 0 };
+        e.p.add(p);
+        e.n++;
+        sum.set(chain[i], e);
+      }
+    }
+    const height = REMOTE_HEIGHT / 2;
+    const ring = remoteRing ? (localRing + remoteRing) / 2 : localRing + 20;
+    const ips = [...transitIPs].sort();
+    const pos = ips.map((ip, i) => {
+      const e = sum.get(ip);
+      if (e) return e.p.divideScalar(e.n).setY(0);
+      // On no known route: spread around the layer's ring.
+      const a = (i / ips.length) * Math.PI * 2;
+      return new THREE.Vector3(Math.cos(a) * ring, 0, Math.sin(a) * ring);
+    });
+    // Push routers that ended up close together apart, so each one and its
+    // label can be read. A few rounds of pairwise separation are enough.
+    const minGap = 3.2;
+    for (let round = 0; round < 12; round++) {
+      let moved = false;
+      for (let a = 0; a < pos.length; a++) {
+        for (let b = a + 1; b < pos.length; b++) {
+          const d = pos[b].clone().sub(pos[a]);
+          let len = d.length();
+          if (len >= minGap) continue;
+          if (len < 1e-3) {
+            d.set(Math.cos(b * 2.4), 0, Math.sin(b * 2.4));
+            len = 1;
+          }
+          const push = d.normalize().multiplyScalar((minGap - len) / 2);
+          pos[a].sub(push);
+          pos[b].add(push);
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    ips.forEach((ip, i) => this.transit.place(ip, pos[i].setY(height)));
+    this.transit.setRing(height, ring);
+  }
+
+  private pointFor(id: string, includeTransit = true): THREE.Vector3 | null {
+    if (includeTransit) {
+      const t = this.transit.top(id);
+      if (t) return t;
+    }
     if (id.startsWith("gateway:")) {
       const c = this.clusters.get(Number(id.slice(8)));
       return c ? this.gatewayTop(c) : null;
@@ -270,10 +363,14 @@ export class World {
     this.web.set(steps);
 
     const sel = this.selected;
-    const host = sel?.kind === "device" && sel.networkId < 0
-      ? this.clusters.get(sel.networkId)?.network.remote?.hosts.find((h) => [...(this.clusters.get(sel.networkId)?.nodes.values() ?? [])]
-        .some((n) => n.device.id === sel.deviceId && n.device.ip === h.ip))
-      : undefined;
+    let host: RemoteHostInfo | undefined;
+    if (sel?.kind === "device" && sel.networkId === TRANSIT_ID) {
+      const ip = [...this.transit.nodes.values()].find((n) => n.device.id === sel.deviceId)?.device.ip;
+      host = this.transit.network?.remote?.hosts.find((h) => h.ip === ip);
+    } else if (sel?.kind === "device" && sel.networkId < 0) {
+      host = this.clusters.get(sel.networkId)?.network.remote?.hosts.find((h) => [...(this.clusters.get(sel.networkId)?.nodes.values() ?? [])]
+        .some((n) => n.device.id === sel.deviceId && n.device.ip === h.ip));
+    }
     let ids: string[] = [];
     if (host?.route?.length || host?.hop) {
       ids = [`gateway:${this.currentId}`, ...(host.route ?? []), host.ip];
@@ -338,6 +435,10 @@ export class World {
     }
     for (const link of this.uplinks) link.setHighlight(sel?.kind === "internet" || hov?.kind === "internet");
     this.route.setHighlight(sel?.kind === "internet" || hov?.kind === "internet");
+    this.transit.setHighlight(
+      sel?.kind === "device" && sel.networkId === TRANSIT_ID ? sel.deviceId : null,
+      hov?.kind === "device" && hov.networkId === TRANSIT_ID ? hov.deviceId : null,
+    );
 
     const node = sel?.kind === "device" ? this.clusters.get(sel.networkId)?.nodes.get(sel.deviceId) : undefined;
     this.selectionRing.visible = !!node;
@@ -398,6 +499,7 @@ export class World {
   }
 
   focusNetwork(id: number): void {
+    if (id === TRANSIT_ID) return this.overview();
     const cluster = this.clusters.get(id);
     if (!cluster) return;
     const centre = cluster.group.position.clone();
@@ -411,6 +513,16 @@ export class World {
   }
 
   focusDevice(networkId: number, deviceId: number): void {
+    if (networkId === TRANSIT_ID) {
+      const n = [...this.transit.nodes.values()].find((x) => x.device.id === deviceId);
+      if (!n) return;
+      // From the globe's side and a little above: the organisations'
+      // raised platforms are further out, so nothing blocks the view.
+      const p = n.root.position.clone();
+      const out = p.clone().setY(0).normalize();
+      this.flyTo(p.clone().addScaledVector(out, -15).add(new THREE.Vector3(0, 6, 0)), p, 1.2);
+      return;
+    }
     const cluster = this.clusters.get(networkId);
     const node = cluster?.nodes.get(deviceId);
     if (!cluster || !node) return;
@@ -458,6 +570,7 @@ export class World {
     this.globe.update(t);
     for (const cluster of this.clusters.values()) cluster.update(t);
     for (const link of this.uplinks) link.update(t);
+    this.transit.update(t);
     this.route.update(t);
 
     if (this.selectionRing.visible) {
@@ -486,6 +599,7 @@ export class World {
       }
     }
 
+    this.transit.fadeLabels(this.camera);
     this.composer.render();
     this.labels.render(this.scene, this.camera);
   }
