@@ -317,3 +317,50 @@ func TestOwnersAreAdded(t *testing.T) {
 		t.Errorf("hosts: %+v", hosts)
 	}
 }
+
+func TestRemoteNetworks(t *testing.T) {
+	s := newServer(t)
+	ctx := t.Context()
+	db, _ := asn.FromTSV(strings.NewReader(
+		"198.51.100.0\t198.51.100.255\t64500\tGB\tEXAMPLE-ISP Example ISP\n" +
+			"203.0.113.0\t203.0.113.255\t64501\tUS\tEXAMPLE-CLOUD - Example Cloud, Inc.\n"))
+	s.SetOwners(db)
+	n, _, _ := s.store.UpsertNetwork(ctx, store.NetworkObservation{Fingerprint: "f", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	_, _ = s.store.SetPublicIP(ctx, n.ID, "198.51.100.7", "", time.Now())
+	_ = s.store.SavePath(ctx, n.ID, store.Path{Target: "203.0.113.53", Reached: true, At: time.Now(), Hops: []store.PathHop{
+		{Hop: 1, IP: "10.0.0.1"}, {Hop: 2, IP: "100.64.0.1"}, {Hop: 3, IP: "198.51.100.1", RTTms: 4}, {Hop: 4, IP: "203.0.113.53", RTTms: 9},
+	}})
+	_ = s.store.UpsertRemoteHost(ctx, n.ID, "203.0.113.20", "lhr48s27-in-f14.1e100.net", []string{"443"}, time.Now())
+	_ = s.store.UpsertRemoteHost(ctx, n.ID, "192.0.2.9", "", []string{"443"}, time.Now().Add(-time.Hour))
+
+	rec := send(s, "GET", "/api/remote-networks", "")
+	var groups []RemoteNetworkView
+	if err := json.Unmarshal(rec.Body.Bytes(), &groups); err != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	byKey := map[string]RemoteNetworkView{}
+	for _, g := range groups {
+		byKey[g.Key] = g
+	}
+	isp := byKey["as:64500"]
+	// Public address, the private provider hop (CGNAT) and the public hop; not the gateway.
+	if len(isp.Hosts) != 3 || isp.Hosts[0].Hop != 2 || isp.Hosts[1].Hop != 3 {
+		t.Fatalf("provider group: %+v", isp.Hosts)
+	}
+	cloud := byKey["as:64501"]
+	if len(cloud.Hosts) != 2 {
+		t.Fatalf("cloud group: %+v", cloud.Hosts)
+	}
+	var web RemoteHostView
+	for _, h := range cloud.Hosts {
+		if h.IP == "203.0.113.20" {
+			web = h
+		}
+	}
+	if web.Product != "Google front end" || web.Place == nil || web.Place.City != "London" || !web.Online {
+		t.Errorf("identified host: %+v", web)
+	}
+	if u := byKey["unknown"]; len(u.Hosts) != 1 || u.Hosts[0].Online {
+		t.Errorf("unknown group: %+v", u.Hosts)
+	}
+}

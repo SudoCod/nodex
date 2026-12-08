@@ -30,6 +30,7 @@ internal/
   arp/                reads the OS ARP table (Linux /proc, macOS/BSD `arp -an`, Windows `arp -a`)
   discovery/          Hosts(), Nudge(), Trickle() (rate-limited sweep), ReverseDNS()
   mdns/               Browse(): ≤3 mDNS packets, answers read on the shared mDNS port for seconds
+  identify/           what a remote host is, from its host name and ports (product, use, region)
   asn/                who owns a public IP (iptoasn.com database, downloaded monthly, local lookups)
   trace/              Trace(): one paced probe per hop toward a public target (no root; per-OS probe)
   ssdp/               Search() (one M-SEARCH), Describe() (safe fetch of a device's UPnP XML),

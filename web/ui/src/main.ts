@@ -1,12 +1,28 @@
 import "./style.css";
 import { api, displayName, type Consent, type Graph, type LiveMessage, type Network } from "./api";
+
+/** Organisations beyond the gateway, as networks for the 3D world. */
+let remoteNets: Network[] = [];
+let remoteLoadedAt = 0;
+async function loadRemote(force = false): Promise<void> {
+  if (!graph?.status.agreement_accepted) {
+    remoteNets = [];
+  } else if (force || Date.now() - remoteLoadedAt > 20_000) {
+    remoteLoadedAt = Date.now();
+    remoteNets = (await api.remoteNetworks()).map(remoteToNetwork);
+  } else {
+    return;
+  }
+  world.setRemote(remoteNets);
+  renderPanel(false);
+}
 import { initConsole, onActivity, setConsoleStatus } from "./console";
 import { modalOpen, modeLabel, showAgreement, showLegal, showNetworkMode } from "./consent";
 import { $, h } from "./dom";
-import { devicePanel, internetPanel, networkPanel, upstreamPanel, type PanelActions } from "./panel";
+import { devicePanel, internetPanel, networkPanel, remoteHostPanel, remoteNetworkPanel, type PanelActions } from "./panel";
 import { World, type Selection } from "./scene/world";
 import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
-import { loadUpstream, upstreamState } from "./upstream";
+import { remoteToNetwork } from "./remote";
 
 let graph: Graph | null = null;
 let selection: Selection | null = null;
@@ -37,7 +53,7 @@ async function refresh(): Promise<void> {
     return;
   }
   world.update(graph);
-  void loadUpstream(graph).then((u) => world.setUpstream(u?.data ?? null)).catch(console.error);
+  void loadRemote().catch(console.error);
   renderStatus();
   setConsoleStatus(graph.status);
   renderNetworks();
@@ -203,9 +219,9 @@ function renderPanel(force = true): void {
   const sel = selection;
   if (sel.kind === "internet") {
     body = internetPanel(graph, actions);
-  } else if (sel.kind === "upstream") {
-    const u = upstreamState();
-    body = u ? upstreamPanel(sel.key, u, graph) : null;
+  } else if (sel.networkId < 0) {
+    const n = remoteNets.find((x) => x.id === sel.networkId);
+    if (n) body = sel.kind === "network" ? remoteNetworkPanel(n, graph) : remoteHostPanel(n, sel.deviceId, graph);
   } else {
     const n = graph.networks.find((x) => x.id === sel.networkId);
     if (n && sel.kind === "network") {

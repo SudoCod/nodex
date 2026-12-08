@@ -2,7 +2,7 @@
 
 export type DeviceType =
   | "router" | "access_point" | "laptop" | "desktop" | "phone" | "tablet" | "tv"
-  | "printer" | "speaker" | "camera" | "console" | "nas" | "iot" | "unknown";
+  | "printer" | "speaker" | "camera" | "console" | "nas" | "iot" | "server" | "unknown";
 
 export type Connection = "wifi" | "wired" | "uplink" | "unknown";
 
@@ -54,6 +54,10 @@ export interface Network {
   public_ip?: string;
   nat?: NatKind;
   public_ip_at: string;
+  /** Set for organisations beyond the gateway, drawn like networks (client-side only). */
+  remote?: RemoteNetwork;
+  /** Text under the platform name, for remote networks. */
+  meta?: string;
   /** Who owns the router's public address: usually the internet provider. */
   public_owner?: Owner;
   devices: Device[];
@@ -151,6 +155,48 @@ export function ownerName(o: Owner): string {
 export function ownerLabel(o: Owner | undefined | null): string {
   if (!o) return "";
   return `${ownerName(o)} (AS${o.asn}${o.country ? `, ${o.country}` : ""})`;
+}
+
+export interface Place {
+  code: string;
+  city: string;
+  country?: string;
+}
+
+/** An address beyond the gateway with everything identified about it. */
+export interface RemoteHostInfo {
+  ip: string;
+  hostname?: string;
+  services?: string[];
+  roles?: string[];
+  hop?: number;
+  rtt_ms?: number;
+  networks: number[];
+  product?: string;
+  uses?: string[];
+  place?: Place;
+  first_seen: string;
+  last_seen: string;
+  seen_count: number;
+  online: boolean;
+}
+
+/** An organisation's network and the hosts of it Nodex knows. */
+export interface RemoteNetwork {
+  key: string;
+  owner?: Owner;
+  hosts: RemoteHostInfo[];
+}
+
+const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+/** "GB" → "United Kingdom". */
+export function countryName(code?: string): string {
+  if (!code) return "";
+  try {
+    return regionNames.of(code) ?? code;
+  } catch {
+    return code;
+  }
 }
 
 export interface PathHop {
@@ -255,6 +301,7 @@ export const api = {
   withdraw: () => request<Consent>("/api/consent", { method: "DELETE" }),
   setMode: (networkId: number, mode: Exclude<NetworkMode, "">, authorized: boolean) =>
     request<Network>(`/api/networks/${networkId}/mode`, { method: "PUT", body: JSON.stringify({ mode, authorized }) }),
+  remoteNetworks: () => request<RemoteNetwork[]>("/api/remote-networks"),
   path: (networkId: number) => request<RoutePath>(`/api/networks/${networkId}/path`),
   remoteHosts: (networkId: number, limit = 100) =>
     request<RemoteHost[]>(`/api/networks/${networkId}/remote-hosts?limit=${limit}`),

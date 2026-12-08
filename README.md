@@ -270,6 +270,7 @@ Set `NODEX_URL` to point the dev server at an agent elsewhere.
 | `GET /api/networks/{id}/devices`     | Devices on a network                |
 | `GET /api/networks/{id}/events`      | Change history (`?limit=`)          |
 | `GET /api/networks/{id}/path`         | Last traced route to the internet   |
+| `GET /api/remote-networks`            | Everything beyond the gateway, grouped by owning organisation, with what's identified about each host |
 | `GET /api/networks/{id}/remote-hosts` | Internet hosts this computer talked to on that network (`?limit=`) |
 | `PUT /api/settings/record-connections` | Record remote hosts: `{"enabled": true\|false}`; `false` deletes them |
 | `POST /api/scan`                     | Start a scan now                    |
@@ -308,7 +309,10 @@ version works without elevated privileges.
   public address and NAT type
 - [x] Upstream map: remote hosts this computer talks to (from the OS connection table, opt-in)
 - [x] Upstream map: the route beyond the gateway (traceroute through the provider)
-- [x] Upstream map: who owns each public address (offline ASN database), drawn in the 3D world
+- [x] Upstream map: who owns each public address (offline ASN database)
+- [x] Upstream map in the 3D world: every organisation as its own platform (like a local network),
+  with its servers, the routers on your route, and what's identified about each (service,
+  region/city from host-name codes, what it's used for)
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
 - [ ] Access token for exposing the dashboard to other machines

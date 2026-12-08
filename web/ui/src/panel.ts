@@ -1,8 +1,8 @@
 // The details panel shown when something in the world is clicked.
-import { api, displayName, isOnline, isSet, natLabel, ownerLabel, portLabel, serviceLabel, type Owner, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
+import { api, countryName, displayName, isOnline, isSet, natLabel, ownerLabel, portLabel, serviceLabel, type Owner, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
-import type { UpstreamState } from "./upstream";
+import { findRemoteHost, hostTitle } from "./remote";
 import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
 
 export interface PanelActions {
@@ -368,58 +368,68 @@ export function internetPanel(graph: Graph, actions: PanelActions): HTMLElement 
   );
 }
 
-/** Details of something beyond the gateway, picked in the upstream map. */
-export function upstreamPanel(key: string, u: UpstreamState, graph: Graph): HTMLElement | null {
-  const d = u.data;
-  const n = graph.networks.find((x) => x.id === d.networkId);
-  if (key === "public") {
-    return h("div", {},
-      kind("Your connection", colors.uplink),
-      h("h2", {}, d.provider ? ownerLabel(d.provider) : "Public address"),
-      h("div", { class: "sub" }, "The address your router uses beyond the gateway"),
-      facts([
-        ["Public address", d.publicIP ? mono(d.publicIP) : null],
-        ["Provider", ownerLabel(d.provider) || null],
-        ["Connection", n?.public_ip ? natLabel[n.nat ?? ""] : null],
-        ["Asked the router", n && isSet(n.public_ip_at) ? ago(n.public_ip_at) : null],
-      ]));
-  }
-  if (key.startsWith("hop:")) {
-    const hop = d.hops.find((x) => `hop:${x.hop}` === key);
-    if (!hop) return null;
-    return h("div", {},
-      kind("Router on the route", colors.hop),
-      h("h2", {}, hop.owner ? ownerLabel(hop.owner) : `Hop ${hop.hop}`),
-      h("div", { class: "sub" }, `Step ${hop.hop} on the way to ${d.target}`),
-      facts([
-        ["Address", hop.ip ? mono(hop.ip) : "Didn't answer"],
-        ["Round trip", hop.ip ? `${hop.rtt_ms.toFixed(1)} ms` : null],
-        ["Network", ownerLabel(hop.owner) || null],
-        ["Traced", u.path && isSet(u.path.at) ? ago(u.path.at) : null],
-      ]),
-      h("p", { class: "note" }, "Each router on the route answered a single probe whose time-to-live ran out there."));
-  }
-  if (key.startsWith("dns:")) {
-    const r = d.resolvers.find((x) => `dns:${x.ip}` === key);
-    if (!r) return null;
-    return h("div", {},
-      kind("DNS server", colors.dns),
-      h("h2", {}, r.owner ? ownerLabel(r.owner) : r.ip),
-      h("div", { class: "sub" }, "Answers this computer's name lookups"),
-      facts([["Address", mono(r.ip)], ["Operator", ownerLabel(r.owner) || null]]));
-  }
-  if (key.startsWith("group:")) {
-    const gk = key.slice(6);
-    const g = d.groups.find((x) => x.key === gk);
-    const hosts = u.hosts.get(gk) ?? [];
-    if (!g) return null;
-    return h("div", {},
-      kind("Remote network", colors.remote),
-      h("h2", {}, g.owner ? ownerLabel(g.owner) : g.label),
-      h("div", { class: "sub" }, `${g.hosts} host${g.hosts === 1 ? "" : "s"} this computer talked to on this network`),
-      h("ul", { class: "timeline" }, ...hosts.slice(0, 60).map((r) => h("li", {},
-        h("time", {}, `${ago(r.last_seen)} · ${r.services.map(portLabel).join(", ")}`),
-        r.hostname ? h("span", {}, r.hostname, " ", mono(r.ip)) : mono(r.ip)))));
-  }
-  return null;
+/** An organisation beyond the gateway, drawn as a platform. */
+export function remoteNetworkPanel(n: Network, graph: Graph): HTMLElement {
+  const g = n.remote!;
+  const hosts = g.hosts;
+  const online = hosts.filter((x) => x.online).length;
+  const cities = [...new Set(hosts.map((x) => x.place ? `${x.place.city || x.place.code}${x.place.country ? `, ${countryName(x.place.country)}` : ""}` : "").filter(Boolean))];
+  const products = [...new Set(hosts.map((x) => x.product).filter(Boolean))] as string[];
+  const uses = new Map<string, number>();
+  for (const x of hosts) for (const u of x.uses ?? []) uses.set(u, (uses.get(u) ?? 0) + 1);
+  const roles = [...new Set(hosts.flatMap((x) => x.roles ?? []).map((r) => r.replace(/ \(hop \d+\)$/, "")))];
+  const localNames = [...new Set(hosts.flatMap((x) => x.networks))]
+    .map((id) => graph.networks.find((l) => l.id === id)?.name).filter(Boolean) as string[];
+  return h("div", {},
+    kind("Network beyond the gateway", colors.remote),
+    h("h2", {}, n.name),
+    h("div", { class: "sub" }, g.owner ? `AS${g.owner.asn}${g.owner.country ? ` · registered in ${countryName(g.owner.country)}` : ""}` : "Addresses not in the owner database"),
+    h("div", { class: "pills" },
+      h("span", { class: "pill online" }, h("span", { class: "dot" }), `${online} in use`),
+      h("span", { class: "pill" }, `${hosts.length} known host${hosts.length === 1 ? "" : "s"}`)),
+    facts([
+      ["Owner", g.owner ? mono(g.owner.name) : null],
+      ["Role for you", roles.length ? roles.join(", ") : null],
+      ["Services", products.length ? products.join(", ") : null],
+      ["Locations", cities.length ? cities.join("; ") : null],
+      ["Used for", uses.size ? [...uses.entries()].sort((a, b) => b[1] - a[1]).map(([u, c]) => `${u} (${c})`).join(", ") : null],
+      ["Seen from", localNames.length ? localNames.join(", ") : null],
+    ]),
+    h("h3", {}, "Hosts"),
+    h("ul", { class: "timeline" }, ...hosts.slice(0, 80).map((x) => h("li", {},
+      h("time", {}, `${x.online ? "in use" : ago(x.last_seen)}${x.services?.length ? ` · ${x.services.map(portLabel).join(", ")}` : ""}`),
+      h("span", {}, hostTitle(x), " ", mono(x.ip)),
+      x.hostname ? h("span", { class: "note" }, ` ${x.hostname}`) : null))),
+    h("p", { class: "note" }, "Identified from this computer's own information: the address-owner database, host names and the ports used. Nothing is sent to these hosts to identify them."),
+  );
+}
+
+/** One host beyond the gateway. */
+export function remoteHostPanel(n: Network, deviceId: number, graph: Graph): HTMLElement | null {
+  const g = n.remote!;
+  if (deviceId === 0) return remoteNetworkPanel(n, graph);
+  const x = findRemoteHost(n, deviceId);
+  if (!x) return null;
+  const localNames = x.networks.map((id) => graph.networks.find((l) => l.id === id)?.name).filter(Boolean) as string[];
+  return h("div", {},
+    kind(x.hop ? "Router on your route" : "Internet host", x.hop ? colors.hop : colors.remote),
+    h("h2", {}, hostTitle(x)),
+    h("div", { class: "sub" }, `${n.name}${g.owner ? ` · AS${g.owner.asn}` : ""}`),
+    facts([
+      ["Address", mono(x.ip)],
+      ["Host name", x.hostname ? mono(x.hostname) : null],
+      ["Role", x.roles?.length ? x.roles.join(", ") : null],
+      ["Service", x.product ?? null],
+      ["Used for", x.uses?.length ? x.uses.join(", ") : null],
+      ["Location", x.place ? `${x.place.city || x.place.code}${x.place.country ? `, ${countryName(x.place.country)}` : ""} (from code “${x.place.code}”)` : null],
+      ["Owner", g.owner ? ownerLabel(g.owner) : null],
+      ["Registered in", g.owner?.country ? countryName(g.owner.country) : null],
+      ["Ports", x.services?.length ? x.services.map(portLabel).join(", ") : null],
+      ["Round trip", x.rtt_ms ? `${x.rtt_ms.toFixed(1)} ms (hop ${x.hop})` : null],
+      ["Seen from", localNames.length ? localNames.join(", ") : null],
+      ["First seen", isSet(x.first_seen) ? `${when(x.first_seen)} (${ago(x.first_seen)})` : null],
+      ["Last seen", isSet(x.last_seen) ? `${when(x.last_seen)} (${ago(x.last_seen)})` : null],
+      ["Times seen", x.seen_count ? String(x.seen_count) : null],
+    ]),
+  );
 }

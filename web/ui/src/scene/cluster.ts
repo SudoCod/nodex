@@ -145,7 +145,7 @@ export class Cluster {
     name.textContent = network.name;
     const meta = document.createElement("div");
     meta.className = "net-meta";
-    meta.textContent = network.mode === ""
+    meta.textContent = network.meta ? network.meta : network.mode === ""
       ? `${network.subnet} · waiting for your decision`
       : network.mode === "ignored"
         ? `${network.subnet} · not monitored`

@@ -15,12 +15,13 @@ export const typeColor: Record<DeviceType, number> = {
   console: 0xff8a3d,
   nas: 0xf5d547,
   iot: 0x7ee05a,
+  server: 0xff8fb8,
   unknown: 0x9aa4b8,
 };
 
 export const typeOrder: DeviceType[] = [
   "access_point", "nas", "desktop", "laptop", "tv", "console", "printer",
-  "phone", "tablet", "speaker", "camera", "iot", "unknown",
+  "phone", "tablet", "speaker", "camera", "iot", "server", "unknown",
 ];
 
 export const typeName: Record<DeviceType, string> = {
@@ -37,6 +38,7 @@ export const typeName: Record<DeviceType, string> = {
   console: "Console",
   nas: "NAS",
   iot: "Smart device",
+  server: "Internet server",
   unknown: "Unknown",
 };
 

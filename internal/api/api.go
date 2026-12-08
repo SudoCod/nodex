@@ -84,6 +84,7 @@ func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbac
 	s.mux.HandleFunc("GET /api/networks/{id}/events", s.listEvents)
 	s.mux.HandleFunc("GET /api/networks/{id}/remote-hosts", s.listRemoteHosts)
 	s.mux.HandleFunc("GET /api/networks/{id}/path", s.getPath)
+	s.mux.HandleFunc("GET /api/remote-networks", s.remoteNetworks)
 	s.mux.HandleFunc("PUT /api/settings/record-connections", s.setRecordConnections)
 	s.mux.HandleFunc("POST /api/scan", s.scan)
 	s.mux.HandleFunc("GET /api/stream", s.stream)
