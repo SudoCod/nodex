@@ -2,7 +2,8 @@
 import { api, displayName, isOnline, isSet, natLabel, ownerLabel, portLabel, serviceLabel, type Owner, type AddressKind, type Device, type Graph, type Network, type Tunnel } from "./api";
 import { ago, h, when } from "./dom";
 import type { Selection } from "./scene/world";
-import { hex, typeColor, typeName, typeOrder } from "./theme";
+import type { UpstreamState } from "./upstream";
+import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
 
 export interface PanelActions {
   focus(selection: Selection): void;
@@ -221,7 +222,7 @@ function upstreamSection(graph: Graph): Node[] {
   const up = graph.status.upstream;
   if (!up) return [];
   const current = graph.networks.find((n) => n.id === graph.status.current_network_id);
-  const out: Node[] = [h("h3", {}, "Path to the internet")];
+  const out: Node[] = [h("h3", {}, "Upstream (beyond your gateway)")];
   out.push(facts([
     ["Public address", current?.public_ip ? mono(current.public_ip) : null],
     ["Provider", ownerLabel(current?.public_owner) || null],
@@ -267,7 +268,7 @@ function routeSection(graph: Graph): Node[] {
       h("li", { class: "note" }, `${p.reached ? "Reached" : "Toward"} ${p.target}, traced ${ago(p.at)}.`),
     );
   }).catch(() => list.replaceChildren(h("li", { class: "note" }, "Could not load the route.")));
-  return [h("h3", {}, "Route to the internet"), list];
+  return [h("h3", {}, "Route beyond the gateway"), list];
 }
 
 /** A rough description of a hop from its address alone. */
@@ -365,4 +366,60 @@ export function internetPanel(graph: Graph, actions: PanelActions): HTMLElement 
     ]),
     h("p", { class: "note" }, "On every network Nodex reads this computer's own network tables, which sends nothing. Only on networks you set to active does it also send one small packet at a time to addresses it hasn't heard from, never faster than the probe rate."),
   );
+}
+
+/** Details of something beyond the gateway, picked in the upstream map. */
+export function upstreamPanel(key: string, u: UpstreamState, graph: Graph): HTMLElement | null {
+  const d = u.data;
+  const n = graph.networks.find((x) => x.id === d.networkId);
+  if (key === "public") {
+    return h("div", {},
+      kind("Your connection", colors.uplink),
+      h("h2", {}, d.provider ? ownerLabel(d.provider) : "Public address"),
+      h("div", { class: "sub" }, "The address your router uses beyond the gateway"),
+      facts([
+        ["Public address", d.publicIP ? mono(d.publicIP) : null],
+        ["Provider", ownerLabel(d.provider) || null],
+        ["Connection", n?.public_ip ? natLabel[n.nat ?? ""] : null],
+        ["Asked the router", n && isSet(n.public_ip_at) ? ago(n.public_ip_at) : null],
+      ]));
+  }
+  if (key.startsWith("hop:")) {
+    const hop = d.hops.find((x) => `hop:${x.hop}` === key);
+    if (!hop) return null;
+    return h("div", {},
+      kind("Router on the route", colors.hop),
+      h("h2", {}, hop.owner ? ownerLabel(hop.owner) : `Hop ${hop.hop}`),
+      h("div", { class: "sub" }, `Step ${hop.hop} on the way to ${d.target}`),
+      facts([
+        ["Address", hop.ip ? mono(hop.ip) : "Didn't answer"],
+        ["Round trip", hop.ip ? `${hop.rtt_ms.toFixed(1)} ms` : null],
+        ["Network", ownerLabel(hop.owner) || null],
+        ["Traced", u.path && isSet(u.path.at) ? ago(u.path.at) : null],
+      ]),
+      h("p", { class: "note" }, "Each router on the route answered a single probe whose time-to-live ran out there."));
+  }
+  if (key.startsWith("dns:")) {
+    const r = d.resolvers.find((x) => `dns:${x.ip}` === key);
+    if (!r) return null;
+    return h("div", {},
+      kind("DNS server", colors.dns),
+      h("h2", {}, r.owner ? ownerLabel(r.owner) : r.ip),
+      h("div", { class: "sub" }, "Answers this computer's name lookups"),
+      facts([["Address", mono(r.ip)], ["Operator", ownerLabel(r.owner) || null]]));
+  }
+  if (key.startsWith("group:")) {
+    const gk = key.slice(6);
+    const g = d.groups.find((x) => x.key === gk);
+    const hosts = u.hosts.get(gk) ?? [];
+    if (!g) return null;
+    return h("div", {},
+      kind("Remote network", colors.remote),
+      h("h2", {}, g.owner ? ownerLabel(g.owner) : g.label),
+      h("div", { class: "sub" }, `${g.hosts} host${g.hosts === 1 ? "" : "s"} this computer talked to on this network`),
+      h("ul", { class: "timeline" }, ...hosts.slice(0, 60).map((r) => h("li", {},
+        h("time", {}, `${ago(r.last_seen)} · ${r.services.map(portLabel).join(", ")}`),
+        r.hostname ? h("span", {}, r.hostname, " ", mono(r.ip)) : mono(r.ip)))));
+  }
+  return null;
 }

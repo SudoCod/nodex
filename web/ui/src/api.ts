@@ -50,7 +50,7 @@ export interface Network {
   mode_set_at: string;
   /** The user confirmed they own the network or have permission to scan it. */
   authorized: boolean;
-  /** The router's internet-side address, as it reported over UPnP. */
+  /** The router's public (upstream) address, as it reported over UPnP. */
   public_ip?: string;
   nat?: NatKind;
   public_ip_at: string;
@@ -141,12 +141,16 @@ export interface Owner {
   country?: string;
 }
 
-/** "CLOUDFLARENET - Cloudflare, Inc." → "Cloudflare, Inc. (AS13335)". */
+/** "CLOUDFLARENET - Cloudflare, Inc." → "Cloudflare, Inc.". */
+export function ownerName(o: Owner): string {
+  const dash = o.name.indexOf(" - ");
+  return dash > 0 ? o.name.slice(dash + 3) : o.name;
+}
+
+/** "CLOUDFLARENET - Cloudflare, Inc." → "Cloudflare, Inc. (AS13335, US)". */
 export function ownerLabel(o: Owner | undefined | null): string {
   if (!o) return "";
-  const dash = o.name.indexOf(" - ");
-  const name = dash > 0 ? o.name.slice(dash + 3) : o.name;
-  return `${name} (AS${o.asn}${o.country ? `, ${o.country}` : ""})`;
+  return `${ownerName(o)} (AS${o.asn}${o.country ? `, ${o.country}` : ""})`;
 }
 
 export interface PathHop {

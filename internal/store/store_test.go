@@ -203,7 +203,7 @@ func TestPublicIP(t *testing.T) {
 	if got.PublicIP != "100.72.1.9" || got.NAT != "carrier_nat" || !got.PublicIPAt.Equal(time.UnixMilli(3000)) {
 		t.Errorf("got %+v", got)
 	}
-	if err := s.ClearInternetSide(ctx, n.ID); err != nil {
+	if err := s.ClearUpstream(ctx, n.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.GetNetwork(ctx, n.ID); got.PublicIP != "" || got.NAT != "" || !got.PublicIPAt.IsZero() {
@@ -285,7 +285,7 @@ func TestPath(t *testing.T) {
 	if got.Target != "203.0.113.53" || got.Reached || len(got.Hops) != 1 || got.Hops[0].RTTms != 1.5 || !got.At.Equal(time.UnixMilli(2000)) {
 		t.Errorf("got %+v", got)
 	}
-	if err := s.ClearInternetSide(ctx, n.ID); err != nil {
+	if err := s.ClearUpstream(ctx, n.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.GetPath(ctx, n.ID); got.Target != "" || len(got.Hops) != 0 {

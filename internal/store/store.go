@@ -165,7 +165,7 @@ var migrations = []string{
 	ALTER TABLE devices ADD COLUMN manufacturer TEXT NOT NULL DEFAULT '';
 	ALTER TABLE devices ADD COLUMN services TEXT NOT NULL DEFAULT '';`,
 
-	// 4: the internet side: the router's public address.
+	// 4: upstream of the gateway: the router's public address.
 	`ALTER TABLE networks ADD COLUMN public_ip TEXT NOT NULL DEFAULT '';
 	ALTER TABLE networks ADD COLUMN nat TEXT NOT NULL DEFAULT '';
 	ALTER TABLE networks ADD COLUMN public_ip_at INTEGER NOT NULL DEFAULT 0;`,
@@ -399,9 +399,9 @@ func (s *Store) SetPublicIP(ctx context.Context, networkID int64, ip, nat string
 	return old, err
 }
 
-// ClearInternetSide forgets what was learned about a network's internet
-// side: the public address and the route.
-func (s *Store) ClearInternetSide(ctx context.Context, networkID int64) error {
+// ClearUpstream forgets what was learned beyond a network's gateway:
+// the public address and the route.
+func (s *Store) ClearUpstream(ctx context.Context, networkID int64) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM path_hops WHERE network_id = ?`, networkID); err != nil {
 		return err
 	}

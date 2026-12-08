@@ -151,7 +151,7 @@ func (e *Engine) askDevices(ctx context.Context, info *netinfo.Info) int {
 		}, nil)
 
 		// If the router describes its internet connection, ask it once
-		// per pass which address it has on the internet side.
+		// per pass which public address it has upstream.
 		if gw := responses[info.Gateway.String()]; gw != nil && gw.Location != "" {
 			if wan := e.wan[gw.Location]; wan != nil && ctx.Err() == nil && allowed() {
 				sent += e.askPublicIP(ctx, info, *wan)

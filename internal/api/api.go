@@ -579,7 +579,7 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		if err := s.store.ClearInternetSide(ctx, id); err != nil {
+		if err := s.store.ClearUpstream(ctx, id); err != nil {
 			s.fail(w, err)
 			return
 		}

@@ -28,7 +28,7 @@ func localUpstream(info *netinfo.Info) *Upstream {
 }
 
 // askPublicIP sends one UPnP request to the gateway asking for its
-// internet-side address, records it, and returns the number of requests
+// public (upstream) address, records it, and returns the number of requests
 // sent. The caller checks that active discovery is allowed.
 func (e *Engine) askPublicIP(ctx context.Context, info *netinfo.Info, wan ssdp.WANService) int {
 	ip, err := e.ask.externalIP(ctx, wan, info.Gateway)

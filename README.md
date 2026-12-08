@@ -304,11 +304,11 @@ version works without elevated privileges.
 
 - [x] mDNS / Bonjour and SSDP / UPnP: devices' own names, models and services
 - [x] NetBIOS names (Windows PCs, Samba servers, NAS boxes)
-- [x] Internet side, part 1: DNS servers, VPN / Tailscale / virtual interfaces, the router's
+- [x] Upstream map (beyond the gateway): DNS servers, VPN / Tailscale / virtual interfaces, the router's
   public address and NAT type
-- [x] Internet side, part 2: remote hosts this computer talks to (from the OS connection table, opt-in)
-- [x] Internet side, part 3: the path to the internet (traceroute to the provider)
-- [x] Internet side, part 4: who owns each public address (offline ASN database)
+- [x] Upstream map: remote hosts this computer talks to (from the OS connection table, opt-in)
+- [x] Upstream map: the route beyond the gateway (traceroute through the provider)
+- [x] Upstream map: who owns each public address (offline ASN database), drawn in the 3D world
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
 - [ ] Access token for exposing the dashboard to other machines

@@ -47,6 +47,10 @@ export const colors = {
   wired: 0xffc069,
   unknownLink: 0x7c8599,
   uplink: 0x38e1ff,
+  // Beyond the gateway: routers on the route, DNS servers, remote networks.
+  hop: 0x7cf0c8,
+  dns: 0xb48cff,
+  remote: 0xff8fb8,
   online: 0x3ddc84,
   offline: 0x4a5160,
   selection: 0xffffff,

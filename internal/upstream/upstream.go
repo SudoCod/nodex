@@ -77,7 +77,7 @@ func Resolvers(dns []string, subnet *net.IPNet, gateway net.IP) []Resolver {
 }
 
 // NAT describes how a network reaches the internet, judged from the
-// address its router uses on the internet side.
+// address its router uses upstream (beyond the gateway).
 const (
 	NATNone    = ""            // the router has a public address
 	NATCarrier = "carrier_nat" // the ISP shares one public address between customers (CGNAT)

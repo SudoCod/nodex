@@ -13,11 +13,13 @@ import { Cluster } from "./cluster";
 import { layoutNetworks } from "./layout";
 import { uplink, type Link } from "./links";
 import { floor, globe, starfield } from "./scenery";
+import { UpstreamMap, type UpstreamData } from "./upstream";
 
 export type Selection =
   | { kind: "device"; networkId: number; deviceId: number }
   | { kind: "network"; networkId: number }
-  | { kind: "internet" };
+  | { kind: "internet" }
+  | { kind: "upstream"; key: string };
 
 export interface WorldEvents {
   onSelect(selection: Selection | null): void;
@@ -49,6 +51,9 @@ export class World {
   private readonly globe = globe();
   private readonly clusters = new Map<number, Cluster>();
   private readonly uplinks: Link[] = [];
+  private readonly upstream = new UpstreamMap();
+  private upstreamData: UpstreamData | null = null;
+  private currentId = 0;
   private readonly selectionRing: THREE.Mesh;
   private ringRadius = 30;
   private uplinkSignature = "";
@@ -109,7 +114,7 @@ export class World {
     rim.position.set(-30, 12, -25);
     this.scene.add(rim);
 
-    this.scene.add(starfield(), floor(), this.globe.group);
+    this.scene.add(starfield(), floor(), this.globe.group, this.upstream.group);
 
     this.selectionRing = new THREE.Mesh(
       new THREE.TorusGeometry(1.35, 0.04, 8, 96),
@@ -145,6 +150,7 @@ export class World {
   update(graph: Graph): void {
     const now = this.now();
     const currentId = graph.status.current_network_id;
+    this.currentId = currentId;
     const ids = new Set(graph.networks.map((n) => n.id));
 
     for (const network of graph.networks) {
@@ -191,7 +197,8 @@ export class World {
     // With a single network its name is already in the top bar.
     for (const c of this.clusters.values()) c.setLabelVisible(this.clusters.size > 1);
 
-    this.hitTargets = [this.globe.hit, ...[...this.clusters.values()].flatMap((c) => c.hitTargets())];
+    this.syncUpstream();
+    this.hitTargets = [this.globe.hit, ...this.upstream.hitTargets(), ...[...this.clusters.values()].flatMap((c) => c.hitTargets())];
     this.applySelection();
 
     // Fly to the current network the first time there is one to show
@@ -203,6 +210,26 @@ export class World {
         setTimeout(() => this.focusNetwork(target.id), 500);
       }
     }
+  }
+
+  /** Shows what lies beyond the current network's gateway. */
+  setUpstream(data: UpstreamData | null): void {
+    this.upstreamData = data;
+    this.syncUpstream();
+    this.hitTargets = [this.globe.hit, ...this.upstream.hitTargets(), ...[...this.clusters.values()].flatMap((c) => c.hitTargets())];
+    this.applySelection();
+  }
+
+  private gatewayTop(cluster: Cluster): THREE.Vector3 | null {
+    const gw = [...cluster.nodes.values()].find((n) => n.device.is_gateway);
+    if (!gw) return null;
+    return cluster.group.position.clone().add(new THREE.Vector3(0, cluster.topY + gw.model.height, 0));
+  }
+
+  private syncUpstream(): void {
+    const data = this.upstreamData && this.upstreamData.networkId === this.currentId ? this.upstreamData : null;
+    const cluster = this.clusters.get(this.currentId);
+    this.upstream.sync(data, cluster ? this.gatewayTop(cluster) : null, new THREE.Vector3(0, 16, 0), this.globe.radius);
   }
 
   private rebuildUplinks(): void {
@@ -230,6 +257,7 @@ export class World {
     if (!fly || !selection) return;
     if (selection.kind === "device") this.focusDevice(selection.networkId, selection.deviceId);
     else if (selection.kind === "network") this.focusNetwork(selection.networkId);
+    else if (selection.kind === "upstream") this.focusUpstream(selection.key);
     else this.overview();
   }
 
@@ -250,6 +278,7 @@ export class World {
       }
     }
     for (const link of this.uplinks) link.setHighlight(sel?.kind === "internet" || hov?.kind === "internet");
+    this.upstream.setHighlight(sel?.kind === "upstream" ? sel.key : hov?.kind === "upstream" ? hov.key : "");
 
     const node = sel?.kind === "device" ? this.clusters.get(sel.networkId)?.nodes.get(sel.deviceId) : undefined;
     this.selectionRing.visible = !!node;
@@ -271,6 +300,7 @@ export class World {
     if (!data?.kind) return null;
     if (data.kind === "device") return { kind: "device", networkId: data.networkId, deviceId: data.deviceId };
     if (data.kind === "network") return { kind: "network", networkId: data.networkId };
+    if (data.kind === "upstream") return { kind: "upstream", key: data.key };
     return { kind: "internet" };
   }
 
@@ -338,6 +368,15 @@ export class World {
     );
   }
 
+  focusUpstream(key: string): void {
+    const p = this.upstream.position(key);
+    if (!p) return;
+    const out = p.clone().setY(0);
+    if (out.lengthSq() < 0.01) out.set(0, 0, 1);
+    out.normalize();
+    this.flyTo(p.clone().addScaledVector(out, 14).add(new THREE.Vector3(0, 6, 0)), p, 1.3);
+  }
+
   overview(): void {
     const r = this.ringRadius;
     this.flyTo(new THREE.Vector3(0, r * 1.1 + 30, r * 1.7 + 40), new THREE.Vector3(0, 4, 0), 1.8);
@@ -370,6 +409,7 @@ export class World {
     this.globe.update(t);
     for (const cluster of this.clusters.values()) cluster.update(t);
     for (const link of this.uplinks) link.update(t);
+    this.upstream.update(t);
 
     if (this.selectionRing.visible) {
       this.selectionRing.rotation.z = t * 0.8;
@@ -397,6 +437,7 @@ export class World {
       }
     }
 
+    this.upstream.fadeLabels(this.camera);
     this.composer.render();
     this.labels.render(this.scene, this.camera);
   }

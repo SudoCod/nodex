@@ -3,9 +3,10 @@ import { api, displayName, type Consent, type Graph, type LiveMessage, type Netw
 import { initConsole, onActivity, setConsoleStatus } from "./console";
 import { modalOpen, modeLabel, showAgreement, showLegal, showNetworkMode } from "./consent";
 import { $, h } from "./dom";
-import { devicePanel, internetPanel, networkPanel, type PanelActions } from "./panel";
+import { devicePanel, internetPanel, networkPanel, upstreamPanel, type PanelActions } from "./panel";
 import { World, type Selection } from "./scene/world";
 import { colors, hex, typeColor, typeName, typeOrder } from "./theme";
+import { loadUpstream, upstreamState } from "./upstream";
 
 let graph: Graph | null = null;
 let selection: Selection | null = null;
@@ -36,6 +37,7 @@ async function refresh(): Promise<void> {
     return;
   }
   world.update(graph);
+  void loadUpstream(graph).then((u) => world.setUpstream(u?.data ?? null)).catch(console.error);
   renderStatus();
   setConsoleStatus(graph.status);
   renderNetworks();
@@ -201,6 +203,9 @@ function renderPanel(force = true): void {
   const sel = selection;
   if (sel.kind === "internet") {
     body = internetPanel(graph, actions);
+  } else if (sel.kind === "upstream") {
+    const u = upstreamState();
+    body = u ? upstreamPanel(sel.key, u, graph) : null;
   } else {
     const n = graph.networks.find((x) => x.id === sel.networkId);
     if (n && sel.kind === "network") {
