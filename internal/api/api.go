@@ -25,9 +25,18 @@ type Server struct {
 	hub    *engine.Hub
 	log    *slog.Logger
 	mux    *http.ServeMux
-	// loopbackOnly restricts the Host header to loopback names, which
-	// blocks DNS-rebinding attacks from web pages in the user's browser.
+	// loopbackOnly restricts the Host header to loopback names and the
+	// addresses in extraHosts, which blocks DNS-rebinding attacks from web
+	// pages in the user's browser.
 	loopbackOnly bool
+	extraHosts   []net.IP
+}
+
+// AllowHosts also accepts requests whose Host is one of ips, for example
+// the Tailscale address the dashboard additionally listens on. Names are
+// never accepted, so DNS rebinding stays blocked.
+func (s *Server) AllowHosts(ips ...net.IP) {
+	s.extraHosts = append(s.extraHosts, ips...)
 }
 
 // New creates the API server. ui is the static web UI to serve at "/".
@@ -56,7 +65,7 @@ func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbac
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if s.loopbackOnly && !isLoopbackHost(r.Host) {
+	if s.loopbackOnly && !isLoopbackHost(r.Host) && !s.isExtraHost(r.Host) {
 		http.Error(w, "forbidden host", http.StatusForbidden)
 		return
 	}
@@ -70,6 +79,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) isExtraHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return false
+	}
+	for _, allowed := range s.extraHosts {
+		if ip.Equal(allowed) {
+			return true
+		}
+	}
+	return false
 }
 
 func isLoopbackHost(hostport string) bool {
