@@ -4,7 +4,9 @@
 
 Nodex is a cross-platform network discovery app. It runs as a small local agent on your computer and gives you a web dashboard on `localhost`. Each time you join a network, Nodex recognises it, finds the devices on it, gathers what it can about each one, and remembers it all. When you come back to a network, you see what changed since your last visit.
 
-> ⚠️ **Status:** early development. The features below describe the planned design.
+> ⚠️ **Status:** early development. Working today: network fingerprinting, ARP-based discovery
+> (subnet sweep + OS ARP table), vendor lookup, reverse DNS, history and change events, and a live
+> dashboard. Everything else below is planned.
 
 ---
 
@@ -75,29 +77,64 @@ Each method is a self-contained **probe**. Nodex runs whichever probes the curre
 | TCP/IP fingerprinting    | OS guess from TTL and TCP window size             | Yes              |
 | nmap integration         | Detailed OS and service detection (if installed)  | Depends          |
 
-## Project layout (planned)
+## Project layout
 
 ```
 nodex/
-├── cmd/nodex/          # entrypoint
+├── cmd/nodex/          # entrypoint and flags
 ├── internal/
+│   ├── netinfo/        # detects the current interface, subnet, gateway, DNS, SSID
 │   ├── netid/          # network fingerprinting
-│   ├── probes/         # arp, mdns, ssdp, netbios, portscan, dhcp, ...
-│   ├── inventory/      # device merging, identity, confidence scoring
-│   ├── store/          # SQLite schema and migrations
-│   └── api/            # REST + WebSocket handlers
-└── web/                # frontend, embedded into the binary at build time
+│   ├── arp/            # reads the OS ARP table (Linux, macOS/BSD, Windows)
+│   ├── discovery/      # subnet sweep and reverse DNS
+│   ├── oui/            # MAC vendor lookup (IEEE registry, cached)
+│   ├── mac/            # MAC address parsing and classification
+│   ├── engine/         # scan loop, change detection, live event hub
+│   ├── store/          # SQLite schema, migrations and queries
+│   └── api/            # REST API and Server-Sent Events stream
+└── web/                # dashboard, embedded into the binary at build time
 ```
 
 ## Getting started
 
-> Build instructions will be added once the first version of the agent is ready.
+Requires Go 1.26 or newer.
 
 ```sh
-# planned
-nodex            # start the agent and open the dashboard
-nodex --passive  # listen only, send no probes
+go build -o nodex ./cmd/nodex
+./nodex
 ```
+
+Then open **http://127.0.0.1:7878**. Nodex scans immediately, every 2 minutes afterwards, and
+whenever you move to a different network. On the first run it downloads the IEEE vendor database
+(about 4 MB) into the data directory.
+
+| Flag        | Default                    | Description                                  |
+|-------------|----------------------------|----------------------------------------------|
+| `-addr`     | `127.0.0.1:7878`           | Dashboard address                            |
+| `-data`     | OS config dir + `/nodex`   | Where the database and vendor cache live     |
+| `-passive`  | `false`                    | Don't sweep the subnet; only read what the OS already knows |
+| `-interval` | `2m`                       | Time between scans                           |
+| `-v`        | `false`                    | Verbose logging                              |
+
+Build for another OS with `GOOS`/`GOARCH`, for example
+`GOOS=windows GOARCH=amd64 go build -o nodex.exe ./cmd/nodex`.
+
+Run the tests with `go test ./...`.
+
+### API
+
+| Method & path                        | Description                         |
+|--------------------------------------|-------------------------------------|
+| `GET /api/status`                    | Current connection and scan state   |
+| `GET /api/networks`                  | All known networks                  |
+| `GET /api/networks/{id}`             | One network                         |
+| `PATCH /api/networks/{id}`           | Rename: `{"name": "..."}`           |
+| `GET /api/networks/{id}/devices`     | Devices on a network                |
+| `GET /api/networks/{id}/events`      | Change history (`?limit=`)          |
+| `POST /api/scan`                     | Start a scan now                    |
+| `GET /api/stream`                    | Live updates (Server-Sent Events)   |
+
+Requests other than `GET` must send an `X-Nodex` header.
 
 ### Privileges
 
@@ -106,11 +143,14 @@ nodex --passive  # listen only, send no probes
 - **macOS:** run with `sudo` for ARP sweeps and packet capture.
 - **Windows:** install [Npcap](https://npcap.com/) and run as Administrator for full discovery.
 
-Without these, Nodex still runs and uses only the unprivileged probes.
+Without these, Nodex still runs and uses only the unprivileged probes. Everything in the current
+version works without elevated privileges.
 
 ## Security and responsible use
 
-- The dashboard binds to `127.0.0.1` only and requires an access token.
+- The dashboard binds to `127.0.0.1` by default and rejects requests whose `Host` isn't a loopback
+  name, which blocks DNS-rebinding attacks. Access tokens are planned for when it can be exposed
+  to other machines.
 - The database holds a map of every network you have visited. Treat it as sensitive.
 - **Only actively scan networks you own or are authorised to test.** On public, hotel or corporate networks, use passive mode. Port scanning can break acceptable-use policies and, in some places, the law.
 

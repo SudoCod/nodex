@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nodex</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Nodex</h1>
+    <div id="connection" class="muted">Detecting network…</div>
+    <button id="scan" type="button">Scan now</button>
+  </header>
+
+  <main>
+    <aside>
+      <h2>Networks</h2>
+      <ul id="networks"></ul>
+    </aside>
+
+    <section id="detail">
+      <div id="network-header"></div>
+
+      <h2>Devices <span id="device-count" class="muted"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th></th><th>IP address</th><th>Name</th><th>Vendor</th><th>MAC address</th><th>First seen</th><th>Last seen</th>
+            </tr>
+          </thead>
+          <tbody id="devices"></tbody>
+        </table>
+      </div>
+
+      <h2>Activity</h2>
+      <ul id="events"></ul>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

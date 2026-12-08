@@ -1,0 +1,10 @@
+# Build output
+/nodex
+/nodex.exe
+/dist/
+
+# Local data
+*.db
+*.db-shm
+*.db-wal
+oui.csv

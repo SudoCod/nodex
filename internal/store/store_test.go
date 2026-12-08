@@ -1,0 +1,122 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestNetworkUpsert(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	obs := NetworkObservation{Fingerprint: "abc", SSID: "Home", Subnet: "192.168.1.0/24", GatewayIP: "192.168.1.1", GatewayMAC: "a0:b1:c2:d3:e4:f5"}
+
+	n, isNew, err := s.UpsertNetwork(ctx, obs, time.UnixMilli(1000))
+	if err != nil || !isNew || n.Name != "Home" || n.ScanCount != 1 {
+		t.Fatalf("first upsert: %+v new=%v err=%v", n, isNew, err)
+	}
+
+	obs.GatewayMAC = "" // a later scan that missed the gateway MAC must not erase it
+	n2, isNew, err := s.UpsertNetwork(ctx, obs, time.UnixMilli(2000))
+	if err != nil || isNew || n2.ID != n.ID || n2.ScanCount != 2 || n2.GatewayMAC != "a0:b1:c2:d3:e4:f5" {
+		t.Fatalf("second upsert: %+v new=%v err=%v", n2, isNew, err)
+	}
+	if !n2.FirstSeen.Equal(time.UnixMilli(1000)) || !n2.LastSeen.Equal(time.UnixMilli(2000)) {
+		t.Errorf("timestamps: %v %v", n2.FirstSeen, n2.LastSeen)
+	}
+
+	if err := s.RenameNetwork(ctx, n.ID, "My flat"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListNetworks(ctx)
+	if err != nil || len(list) != 1 || list[0].Name != "My flat" {
+		t.Fatalf("list: %+v err=%v", list, err)
+	}
+}
+
+func TestDeviceUpsert(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	n, _, err := s.UpsertNetwork(ctx, NetworkObservation{Fingerprint: "abc", Subnet: "10.0.0.0/24", GatewayIP: "10.0.0.1"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d, ch, err := s.UpsertDevice(ctx, n.ID, DeviceObservation{MAC: "00:11:22:33:44:55", IP: "10.0.0.20", Hostname: "printer", Vendor: "Acme"}, time.Now())
+	if err != nil || !ch.New || d.Hostname != "printer" {
+		t.Fatalf("insert: %+v %+v %v", d, ch, err)
+	}
+
+	d, ch, err = s.UpsertDevice(ctx, n.ID, DeviceObservation{MAC: "00:11:22:33:44:55", IP: "10.0.0.21"}, time.Now())
+	if err != nil || ch.New || ch.OldIP != "10.0.0.20" || d.IP != "10.0.0.21" || d.Hostname != "printer" || d.Vendor != "Acme" || d.SeenCount != 2 {
+		t.Fatalf("update: %+v %+v %v", d, ch, err)
+	}
+
+	_, _, _ = s.UpsertDevice(ctx, n.ID, DeviceObservation{MAC: "00:11:22:33:44:66", IP: "10.0.0.3"}, time.Now())
+	devices, err := s.ListDevices(ctx, n.ID)
+	if err != nil || len(devices) != 2 || devices[0].IP != "10.0.0.3" {
+		t.Fatalf("list should be sorted numerically by IP: %+v %v", devices, err)
+	}
+
+	if _, err := s.AddEvent(ctx, Event{NetworkID: n.ID, DeviceID: &d.ID, Kind: EventDeviceNew, Detail: "x", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.ListEvents(ctx, n.ID, 10)
+	if err != nil || len(events) != 1 || *events[0].DeviceID != d.ID {
+		t.Fatalf("events: %+v %v", events, err)
+	}
+}
+
+func TestReopenKeepsData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.UpsertNetwork(context.Background(), NetworkObservation{Fingerprint: "abc", Subnet: "x", GatewayIP: "y"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = Open(path) // migrations must not re-run
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	list, _ := s.ListNetworks(context.Background())
+	if len(list) != 1 {
+		t.Fatalf("expected 1 network after reopen, got %d", len(list))
+	}
+}
+
+func TestNetworkNamedAfterSSIDOnceKnown(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	obs := NetworkObservation{Fingerprint: "abc", Subnet: "192.168.1.0/24", GatewayIP: "192.168.1.1"}
+	n, _, _ := s.UpsertNetwork(ctx, obs, time.Now())
+	if n.Name != "192.168.1.0/24" {
+		t.Fatalf("name = %q", n.Name)
+	}
+	obs.SSID = "Home"
+	n, _, _ = s.UpsertNetwork(ctx, obs, time.Now())
+	if n.Name != "Home" {
+		t.Fatalf("name should adopt the SSID, got %q", n.Name)
+	}
+	_ = s.RenameNetwork(ctx, n.ID, "Flat")
+	obs.SSID = "Other"
+	n, _, _ = s.UpsertNetwork(ctx, obs, time.Now())
+	if n.Name != "Flat" {
+		t.Fatalf("user-chosen names must be kept, got %q", n.Name)
+	}
+}
