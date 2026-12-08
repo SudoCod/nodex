@@ -304,7 +304,9 @@ func (s *Server) setRecordConnections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	enabled := false // a constant from here on, so request data never reaches the log
 	if body.Enabled {
+		enabled = true
 		if err := s.store.SetSetting(ctx, engine.RecordConnectionsKey, "1", time.Now()); err != nil {
 			s.fail(w, err)
 			return
@@ -319,11 +321,15 @@ func (s *Server) setRecordConnections(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.engine.SetRecordConnections(body.Enabled)
-	s.log.Info("remote host recording changed", "enabled", body.Enabled)
+	s.engine.SetRecordConnections(enabled)
+	if enabled {
+		s.log.Info("remote host recording turned on")
+	} else {
+		s.log.Info("remote host recording turned off; recorded hosts deleted")
+	}
 	s.writeJSON(w, struct {
 		Enabled bool `json:"enabled"`
-	}{body.Enabled})
+	}{enabled})
 }
 
 func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
