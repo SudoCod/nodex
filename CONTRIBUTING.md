@@ -147,10 +147,20 @@ that aren't yours, or that show MAC addresses, hostnames, SSIDs or IP addresses 
 Replace them with documentation values such as `a0:b1:c2:d3:e4:f5`, `192.168.1.0/24` and
 `Example-Network`.
 
+## Security checks and dependency updates
+
+Every pull request runs CodeQL, `govulncheck`, `npm audit` and GitHub's dependency review in
+addition to the tests. Fix or explain any new finding in the PR; don't dismiss alerts without a
+reason.
+
+Dependabot opens weekly update PRs for Go modules, the dashboard's npm packages and GitHub
+Actions. npm updates also need `npm run build` in `web/ui` and the updated `web/dist` committed
+to the same PR before CI passes.
+
 ## Reporting security issues
 
-Don't open a public issue for vulnerabilities. Report them privately through the repository's
-**Security** tab → **Report a vulnerability**.
+Don't open a public issue for vulnerabilities. See [SECURITY.md](SECURITY.md): report them
+privately through the repository's **Security** tab → **Report a vulnerability**.
 
 ## License
 

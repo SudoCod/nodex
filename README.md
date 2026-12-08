@@ -1,6 +1,7 @@
 # Nodex
 
 [![CI](https://github.com/SudoCod/nodex/actions/workflows/ci.yml/badge.svg)](https://github.com/SudoCod/nodex/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/SudoCod/nodex/actions/workflows/codeql.yml/badge.svg)](https://github.com/SudoCod/nodex/actions/workflows/codeql.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 **Nodex learns every network you connect to, and shows it to you as a 3D world.**
@@ -289,6 +290,7 @@ version works without elevated privileges.
   that address can see the dashboard: there's no login yet. Never bind it to a LAN or public
   address you don't trust.
 - The database holds a map of every network you have visited. Treat it as sensitive.
+- Found a vulnerability? Please report it privately; see [SECURITY.md](SECURITY.md).
 - **Only actively scan networks you own or are authorised to test.** On public, hotel or corporate networks, use passive mode. Port scanning can break acceptable-use policies and, in some places, the law.
 
 ## Contributing

@@ -400,11 +400,12 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "accept the agreement first", http.StatusForbidden)
 		return
 	}
-	if !policy.ValidMode(body.Mode) {
+	mode, ok := policy.ParseMode(body.Mode)
+	if !ok {
 		http.Error(w, "mode must be active, passive or ignored", http.StatusBadRequest)
 		return
 	}
-	if body.Mode == policy.ModeActive {
+	if mode == policy.ModeActive {
 		if s.engine.Config().Passive {
 			http.Error(w, "the agent was started with -passive; restart it without -passive to allow active discovery", http.StatusConflict)
 			return
@@ -420,24 +421,24 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	if err := s.store.SetNetworkMode(ctx, id, body.Mode, body.Mode == policy.ModeActive && body.Authorized, now); err != nil {
+	if err := s.store.SetNetworkMode(ctx, id, mode, mode == policy.ModeActive && body.Authorized, now); err != nil {
 		s.fail(w, err)
 		return
 	}
-	if body.Mode == policy.ModeIgnored {
+	if mode == policy.ModeIgnored {
 		// "Not monitored" means Nodex keeps nothing about this network's devices.
 		if err := s.store.DeleteDevices(ctx, id); err != nil {
 			s.fail(w, err)
 			return
 		}
 	}
-	detail := "Set to " + modeDescriptions[body.Mode]
+	detail := "Set to " + modeDescriptions[mode]
 	if _, err := s.store.AddEvent(ctx, store.Event{NetworkID: id, Kind: "mode_changed", Detail: detail, At: now}); err != nil {
 		s.log.Warn("could not record mode change", "err", err)
 	}
-	s.log.Info("network mode changed", "network", id, "mode", body.Mode)
+	s.log.Info("network mode changed", "network", id, "mode", mode)
 	s.hub.Publish(engine.Message{Type: "mode_changed", NetworkID: id, Detail: detail})
-	s.engine.SetNetworkMode(id, body.Mode)
+	s.engine.SetNetworkMode(id, mode)
 	s.getNetwork(w, r)
 }
 
