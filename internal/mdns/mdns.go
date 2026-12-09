@@ -426,7 +426,7 @@ func unescape(s string) string {
 }
 
 // looksLikeID reports labels that are machine identifiers rather than names:
-// UUIDs, MAC-like hex strings, and random tokens such as "I1QxTUX8n14AAA".
+// UUIDs, MAC-like hex strings, and random tokens such as "Q7zLmP2xWk9RbA".
 func looksLikeID(s string) bool {
 	hex, upper, lower, digit := 0, false, false, false
 	for _, r := range s {

@@ -320,7 +320,7 @@ func (o Owner) Company() string {
 
 // isHandle reports whether s looks like a network handle rather than a
 // word of a company name: all caps ("AKAMAI-ASN1"), or hyphenated and
-// ending in a network marker ("Etisalat-AS", "Example-NET").
+// ending in a network marker ("Exampletel-AS", "Example-NET").
 func isHandle(s string) bool {
 	upper, letters := 0, 0
 	for _, r := range s {
