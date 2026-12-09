@@ -10,8 +10,6 @@ updates:
     commit-message:
       prefix: "deps(go)"
 
-  # After merging an npm update, run `npm run build` in web/ui and commit
-  # web/dist (CI fails until the built dashboard matches the source).
   - package-ecosystem: npm
     directory: /web/ui
     schedule:

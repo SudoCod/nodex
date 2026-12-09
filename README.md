@@ -13,9 +13,16 @@ Nodex is a cross-platform network discovery app. It runs as a small local agent 
 
 ## Quick start
 
+**Download:** grab the archive for your system from the
+[releases page](https://github.com/SudoCod/nodex/releases), unpack it and run `nodex`
+(`nodex.exe` on Windows).
+
+**Or build from source** (Go 1.26+ and Node.js 20+):
+
 ```sh
 git clone https://github.com/SudoCod/nodex.git
 cd nodex
+(cd web/ui && npm ci && npm run build)   # the dashboard
 go build -o nodex ./cmd/nodex
 ./nodex
 ```
@@ -122,18 +129,27 @@ nodex/
 │   └── api/            # REST API and Server-Sent Events stream
 └── web/
     ├── ui/             # dashboard source (TypeScript + Three.js)
-    └── dist/           # built dashboard, embedded into the binary (committed)
+    ├── dist/           # built dashboard, embedded into the binary (generated, not committed)
+    └── fallback/       # page shown when the dashboard wasn't built
 ```
 
 ## Getting started
 
-Requires Go 1.26 or newer. Build with the **latest Go release**: it includes security fixes for
-the standard library that older 1.26.x releases lack (CI checks this with `govulncheck`).
+Ready-made binaries for Linux, macOS and Windows (Intel and ARM) are on the
+[releases page](https://github.com/SudoCod/nodex/releases).
+
+To build from source you need Go 1.26 or newer and Node.js 20+. Build with the **latest Go
+release**: it includes security fixes for the standard library that older 1.26.x releases lack
+(CI checks this with `govulncheck`).
 
 ```sh
-go build -o nodex ./cmd/nodex
+(cd web/ui && npm ci && npm run build)   # builds the dashboard into web/dist
+go build -o nodex ./cmd/nodex            # embeds it into the binary
 ./nodex
 ```
+
+`go build` also works without the first step; the agent then shows a page explaining how to
+build the dashboard instead of the dashboard itself.
 
 Then open **http://127.0.0.1:7878**. Nodex starts learning the network straight away and keeps
 learning slowly in the background (see [Network impact](#network-impact)). On the first run it
@@ -258,17 +274,23 @@ Run the tests with `go test ./...`.
 
 ### Working on the dashboard
 
-The built dashboard in `web/dist` is committed, so building the agent doesn't need Node.js.
-To change the UI you need Node.js 20+:
+The dashboard is built into `web/dist`, which is generated and not committed. You need
+Node.js 20+:
 
 ```sh
 cd web/ui
-npm install
+npm ci
 npm run dev      # hot-reloading dev server; proxies /api to an agent on 127.0.0.1:7878
 npm run build    # type-checks and writes web/dist; rebuild the Go binary afterwards
 ```
 
 Set `NODEX_URL` to point the dev server at an agent elsewhere.
+
+### Releases
+
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`: it builds the dashboard,
+runs the checks, builds binaries for Linux, macOS and Windows (amd64 and arm64) with the dashboard
+embedded, and publishes them with a `SHA256SUMS` file as a GitHub release.
 
 ### API
 

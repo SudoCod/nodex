@@ -73,13 +73,23 @@ jobs:
       - run: npm ci
       - name: Type-check and build
         run: npm run build
-      - name: Check web/dist is up to date
+      - name: Build output stays out of git
         run: |
-          if [ -n "$(git status --porcelain ../dist)" ]; then
-            echo "web/dist does not match web/ui. Run 'npm run build' in web/ui and commit the result."
-            git status --porcelain ../dist
+          if [ -n "$(git status --porcelain --untracked-files=all ../dist)" ]; then
+            echo "web/dist build output isn't ignored by git:"
+            git status --porcelain --untracked-files=all ../dist
             exit 1
           fi
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Agent embeds the built dashboard
+        working-directory: ${{ github.workspace }}
+        env:
+          NODEX_REQUIRE_DASHBOARD: "1"
+        run: |
+          go test ./web
+          go build -o nodex-bin ./cmd/nodex
 
   vulnerabilities:
     name: Vulnerability check (Go)

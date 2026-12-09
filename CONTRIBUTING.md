@@ -11,7 +11,7 @@ in more detail, written for AI tools, so generated changes follow the project's 
 | Tool    | Version | Needed for                                     |
 |---------|---------|------------------------------------------------|
 | Go      | 1.26+ (use the latest release) | Building and testing the agent |
-| Node.js | 20+     | Only if you change the dashboard (`web/ui`)    |
+| Node.js | 20+     | Building the dashboard (`web/ui`)              |
 | Git     | any     | —                                              |
 
 Optional, for testing discovery features:
@@ -52,8 +52,10 @@ go build -o nodex ./cmd/nodex
 
 ### Dashboard
 
-The dashboard source is in `web/ui` (TypeScript + Three.js, built with Vite). The build output in
-`web/dist` is **committed**, so the Go binary can embed it without Node.js.
+The dashboard source is in `web/ui` (TypeScript + Three.js, built with Vite). `npm run build`
+writes `web/dist`, which `go build` embeds into the binary. `web/dist` is generated: it's
+gitignored and never committed. Without it, `go build` still works and the agent serves a page
+explaining how to build the dashboard.
 
 ```sh
 cd web/ui
@@ -62,8 +64,8 @@ npm run dev        # hot reload on http://localhost:5173, proxies /api to 127.0.
 npm run build      # type-checks, then writes ../dist
 ```
 
-If you change anything in `web/ui`, run `npm run build` and commit the updated `web/dist` in the
-same pull request. CI fails if `web/dist` doesn't match the source.
+Run `npm run build` before `go build` whenever you want the real dashboard in your binary.
+CI builds the dashboard itself and checks that the agent embeds it.
 
 ## Before opening a pull request
 
@@ -73,7 +75,7 @@ Run these and make sure they pass:
 gofmt -l .                 # must print nothing
 go vet ./...
 go test ./...
-(cd web/ui && npm run build)   # only if you touched web/ui
+(cd web/ui && npm run build)   # if you touched web/ui
 ```
 
 Then check:
@@ -154,8 +156,12 @@ addition to the tests. Fix or explain any new finding in the PR; don't dismiss a
 reason.
 
 Dependabot opens weekly update PRs for Go modules, the dashboard's npm packages and GitHub
-Actions. npm updates also need `npm run build` in `web/ui` and the updated `web/dist` committed
-to the same PR before CI passes.
+Actions.
+
+## Releases
+
+Maintainers release by pushing a version tag (`git tag v0.1.0 && git push upstream v0.1.0`). The
+release workflow builds the dashboard and binaries for every platform and publishes them.
 
 ## Reporting security issues
 
