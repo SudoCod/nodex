@@ -25,6 +25,7 @@ A cross-platform local agent that learns the networks a computer connects to and
 ```
 cmd/nodex/            entry point and flags
 internal/
+  auth/               dashboard access token: storage, comparison, sign-in rate limit
   policy/             agreement version, network modes (active/passive/ignored/pending)
   netinfo/            current interface, subnet, gateway, DNS, SSID (per-OS helpers)
   netid/              network fingerprint (gateway MAC + subnet)
@@ -168,6 +169,11 @@ Nodex learns slowly. It must never flood a network.
 
 - The dashboard binds to `127.0.0.1` by default. Keep the Host-header check (DNS-rebinding
   protection) and the `X-Nodex` header requirement for non-GET requests in `internal/api`.
+- Keep the access token (`internal/auth`, `internal/api/session.go`) in front of every route:
+  requests on non-loopback listeners (or all, with `-auth always`) must present it. New routes
+  get this automatically through `Server.ServeHTTP`; never add a way around it. Compare tokens
+  only with `auth.Equal`, never log the token except in the startup sign-in link, and keep the
+  session cookie `HttpOnly` and `SameSite=Strict`.
 - In the dashboard, never put network-derived data (hostnames, SSIDs, vendors) into
   `innerHTML`. Build DOM with `h()` from `src/dom.ts`, which only sets text.
 - Validate and size-limit request bodies (`http.MaxBytesReader`). Convert enumerated input

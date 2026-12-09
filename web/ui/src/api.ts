@@ -306,6 +306,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers: { "X-Nodex": "1", "Content-Type": "application/json", ...(init.headers ?? {}) },
   });
+  if (res.status === 401 && path !== "/api/login") {
+    // Signed out (session ended or the token was reset): back to sign-in.
+    location.replace("/");
+    throw new Error("sign in required");
+  }
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   if (res.status === 202 || res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -318,6 +323,8 @@ export const api = {
     request<NodexEvent[]>(`/api/networks/${networkId}/events?limit=${limit}`),
   scan: () => request<void>("/api/scan", { method: "POST" }),
   consent: () => request<Consent>("/api/consent"),
+  session: () => request<{ required: boolean; signed_in: boolean }>("/api/session"),
+  logout: () => request<void>("/api/logout", { method: "POST" }),
   activity: (after = 0) => request<ActivityLine[]>(`/api/activity?after=${after}`),
   accept: (version: string) =>
     request<Consent>("/api/consent", {

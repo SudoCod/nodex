@@ -18,6 +18,7 @@ import (
 	"github.com/SudoCod/nodex/internal/store"
 
 	"github.com/SudoCod/nodex/internal/asn"
+	"github.com/SudoCod/nodex/internal/auth"
 	"github.com/SudoCod/nodex/internal/upstream"
 )
 
@@ -34,6 +35,11 @@ type Server struct {
 	loopbackOnly bool
 	extraHosts   []net.IP
 	owners       *asn.DB // address-owner database; nil until set
+
+	// Access token (see SetAuth); empty means no sign-in is required.
+	token      string
+	authAlways bool
+	limiter    *auth.Limiter
 }
 
 // SetOwners sets the database used to say who owns public addresses.
@@ -69,6 +75,9 @@ func (s *Server) AllowHosts(ips ...net.IP) {
 func New(st *store.Store, eng *engine.Engine, hub *engine.Hub, ui fs.FS, loopbackOnly bool, log *slog.Logger) *Server {
 	s := &Server{store: st, engine: eng, hub: hub, log: log, mux: http.NewServeMux(), loopbackOnly: loopbackOnly}
 
+	s.mux.HandleFunc("POST /api/login", s.login)
+	s.mux.HandleFunc("POST /api/logout", s.logout)
+	s.mux.HandleFunc("GET /api/session", s.session)
 	s.mux.HandleFunc("GET /api/status", s.status)
 	s.mux.HandleFunc("GET /api/graph", s.graph)
 	s.mux.HandleFunc("GET /api/activity", s.activity)
@@ -107,6 +116,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if s.authenticate(w, r) {
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
