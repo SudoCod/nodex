@@ -9,8 +9,8 @@ func TestClassify(t *testing.T) {
 		typ  string
 		conn string
 	}{
-		{"gateway", Input{IsGateway: true, Vendor: "Arcadyan Corporation"}, Router, Uplink},
-		{"isp hub", Input{Vendor: "Vantiva Connected Home - Technologies Telco", Hostname: "EtisalatHub.lan"}, AccessPoint, Wired},
+		{"gateway", Input{IsGateway: true, Vendor: "Example Networks"}, Router, Uplink},
+		{"isp hub", Input{Vendor: "Technicolor CH USA Inc.", Hostname: "home-hub.lan"}, AccessPoint, Wired},
 		{"iphone by hostname", Input{Vendor: "Apple, Inc.", Hostname: "Johns-iPhone"}, Phone, WiFi},
 		{"macbook by hostname", Input{Vendor: "Apple, Inc.", Hostname: "Johns-MacBook-Pro.lan"}, Laptop, WiFi},
 		{"apple without hostname", Input{Vendor: "Apple, Inc."}, Phone, WiFi},
@@ -22,7 +22,7 @@ func TestClassify(t *testing.T) {
 		{"nas", Input{Vendor: "Synology Incorporated"}, NAS, Wired},
 		{"self on wifi", Input{IsSelf: true, Vendor: "Intel Corporate", SelfOnWiFi: true}, Laptop, WiFi},
 		{"self wired desktop", Input{IsSelf: true, Hostname: "my-desktop"}, Desktop, Wired},
-		{"unknown", Input{Vendor: "Shark Multimedia Inc."}, Unknown, NotKnown},
+		{"unknown", Input{Vendor: "Example Components Ltd"}, Unknown, NotKnown},
 		{"tv", Input{Vendor: "LG Electronics"}, TV, NotKnown},
 		{"console", Input{Hostname: "PS5-123"}, Console, NotKnown},
 		{"apple tv by model", Input{Vendor: "Apple, Inc.", Model: "AppleTV11,1", Services: []string{"_airplay._tcp", "_raop._tcp"}}, TV, NotKnown},
@@ -32,7 +32,7 @@ func TestClassify(t *testing.T) {
 		{"speaker by raop only", Input{Vendor: "Apple, Inc.", Services: []string{"_raop._tcp"}}, Speaker, WiFi},
 		{"cast tv", Input{Vendor: "Google, Inc.", Model: "Chromecast", Services: []string{"_googlecast._tcp"}}, TV, NotKnown},
 		{"nest speaker", Input{Vendor: "Google, Inc.", Model: "Google Nest Mini", Services: []string{"_googlecast._tcp"}}, Speaker, WiFi},
-		{"upnp renderer", Input{Vendor: "Shark Multimedia Inc.", Services: []string{"upnp:MediaRenderer"}}, TV, NotKnown},
+		{"upnp renderer", Input{Vendor: "Example Components Ltd", Services: []string{"upnp:MediaRenderer"}}, TV, NotKnown},
 		{"homekit", Input{Services: []string{"_hap._tcp"}}, IoT, WiFi},
 		{"tv by friendly name", Input{Vendor: "Unknown Co", Name: "Living Room TV"}, TV, NotKnown},
 		{"model beats vendor", Input{Vendor: "Intel Corporate", Model: "Example LaserJet 400"}, Printer, NotKnown},

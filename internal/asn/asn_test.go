@@ -104,8 +104,8 @@ func TestCompany(t *testing.T) {
 		{"CLOUDFLARENET - Cloudflare, Inc.", "Cloudflare, Inc.", "cloudflare"},
 		{"Example Networks Ltd", "Example Networks Ltd", "example networks"},
 		{"EXAMPLE-ISP Example ISP", "Example ISP", "example isp"},
-		{"Etisalat-AS EMIRATES TELECOMMUNICATIONS GROUP COMPANY (ETISALAT GROUP) PJSC", "EMIRATES TELECOMMUNICATIONS GROUP COMPANY (ETISALAT GROUP) PJSC", "emirates telecommunications group company etisalat group pjsc"},
-		{"EMIRATES-INTERNET - EMIRATES TELECOMMUNICATIONS GROUP COMPANY (ETISALAT GROUP) PJSC", "EMIRATES TELECOMMUNICATIONS GROUP COMPANY (ETISALAT GROUP) PJSC", "emirates telecommunications group company etisalat group pjsc"},
+		{"Exampletel-AS EXAMPLE TELECOMMUNICATIONS GROUP COMPANY (EXAMPLETEL GROUP) PJSC", "EXAMPLE TELECOMMUNICATIONS GROUP COMPANY (EXAMPLETEL GROUP) PJSC", "example telecommunications group company exampletel group pjsc"},
+		{"EXAMPLE-INTERNET - EXAMPLE TELECOMMUNICATIONS GROUP COMPANY (EXAMPLETEL GROUP) PJSC", "EXAMPLE TELECOMMUNICATIONS GROUP COMPANY (EXAMPLETEL GROUP) PJSC", "example telecommunications group company exampletel group pjsc"},
 		{"Jean-Pierre Networks", "Jean-Pierre Networks", "jean pierre networks"}, // a hyphenated word is not a handle
 		{"IBM Cloud", "IBM Cloud", "ibm cloud"},                                  // a short all-caps word is not a handle
 	}

@@ -159,7 +159,7 @@ func TestHelpers(t *testing.T) {
 	if unescape(`Living\032Room`) != "Living Room" || unescape(`a\.b`) != "a.b" {
 		t.Error("unescape")
 	}
-	for _, id := range []string{"0a1b2c3d4e5f6a7b", "I1QxTUX8n14AAA", "3F2504E0-4F89-11D3-9A0C-0305E82C3301"} {
+	for _, id := range []string{"0a1b2c3d4e5f6a7b", "Q7zLmP2xWk9RbA", "3F2504E0-4F89-11D3-9A0C-0305E82C3301"} {
 		if !looksLikeID(id) {
 			t.Errorf("looksLikeID(%q) = false", id)
 		}
