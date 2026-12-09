@@ -10,7 +10,7 @@
 
 - [ ] `gofmt -l .` prints nothing, and `go vet ./...` and `go test ./...` pass
 - [ ] Builds for Windows and macOS (`GOOS=windows go build ./...`, `GOOS=darwin go build ./...`)
-- [ ] If `web/ui` changed: `npm run build` was run and `web/dist` is committed
+- [ ] If `web/ui` changed: `npm run build` passes (don't commit `web/dist`)
 - [ ] New active probes are rate-limited (`discovery.Trickle`), skipped in `-passive` mode and need no root/admin
 - [ ] Traffic added by this change is described above, and the README's "Network impact" is updated
 - [ ] README updated if flags, API or behaviour changed
