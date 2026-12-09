@@ -24,6 +24,8 @@ Especially interesting:
   that aren't in active mode, or after switching to passive
 - Probing that exceeds the documented rate limits or reaches outside the local subnet
 - Leaks of collected data off the user's computer
+- Ways to use the dashboard or API from another machine without the access token, to guess or
+  steal the token, or to keep access after `-reset-token`
 
 Out of scope: running Nodex on networks you aren't authorised to scan (see the Acceptable Use
 Policy in the dashboard), and findings that require root on the user's own machine.

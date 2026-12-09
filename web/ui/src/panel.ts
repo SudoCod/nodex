@@ -348,6 +348,26 @@ function remoteHostsSection(graph: Graph, actions: PanelActions): Node[] {
   return out;
 }
 
+/** "Signed in" + Sign out, shown only when this device needed the access token. */
+function signOutSection(): HTMLElement {
+  const box = h("div", { class: "actions", style: "margin-bottom:12px" });
+  api.session().then((s) => {
+    if (!s.required) return;
+    box.append(
+      h("span", { class: "note", style: "align-self:center" }, "Signed in on this device with the access token."),
+      h("button", {
+        class: "ghost",
+        type: "button",
+        onclick: async () => {
+          await api.logout();
+          location.replace("/");
+        },
+      }, "Sign out"),
+    );
+  }).catch(() => {});
+  return box;
+}
+
 export function internetPanel(graph: Graph, actions: PanelActions): HTMLElement {
   const s = graph.status;
   const c = s.connection;
@@ -369,6 +389,7 @@ export function internetPanel(graph: Graph, actions: PanelActions): HTMLElement 
     ...routeSection(graph),
     ...remoteHostsSection(graph, actions),
     h("h3", {}, "Agent"),
+    signOutSection(),
     facts([
       ["Agreement", s.agreement_accepted ? "Accepted" : "Not accepted: Nodex is idle"],
       ["This network", s.agreement_accepted && s.current_network_id ? {

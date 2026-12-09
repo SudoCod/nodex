@@ -24,6 +24,7 @@ import (
 	"github.com/SudoCod/nodex/web"
 
 	"github.com/SudoCod/nodex/internal/asn"
+	"github.com/SudoCod/nodex/internal/auth"
 )
 
 func main() {
@@ -52,6 +53,9 @@ func run() error {
 		"public IPv4 address to trace the route to the internet toward, on active networks; \"off\" to never trace")
 	routesPerPass := flag.Int("routes-per-pass", engine.DefaultRoutesPerPass,
 		"routes to hosts this computer talks to that are learned per sweep pass, on active networks with remote-host recording on; 0 learns none")
+	authMode := flag.String("auth", "remote",
+		`when the dashboard needs the access token: "remote" (from other machines only) or "always" (also from this computer)`)
+	resetToken := flag.Bool("reset-token", false, "replace the access token, signing out every device")
 	verbose := flag.Bool("v", false, "verbose logging")
 	flag.Parse()
 
@@ -77,10 +81,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	for _, a := range addrs {
-		if host, _, _ := net.SplitHostPort(a); !isLoopback(host) {
-			log.Warn("dashboard is reachable from other machines; it has no authentication yet", "addr", a)
-		}
+	if *authMode != "remote" && *authMode != "always" {
+		return fmt.Errorf(`invalid -auth %q: use "remote" or "always"`, *authMode)
+	}
+	token, created, err := auth.Load(*dataDir, *resetToken)
+	if err != nil {
+		return err
+	}
+	switch {
+	case *resetToken:
+		log.Info("access token replaced; every device has to sign in again", "file", filepath.Join(*dataDir, auth.FileName))
+	case created:
+		log.Info("created the dashboard access token", "file", filepath.Join(*dataDir, auth.FileName))
 	}
 
 	target, err := engine.ParseTraceTarget(*traceTarget)
@@ -121,6 +133,7 @@ func run() error {
 	}
 	handler := api.New(st, eng, hub, web.FS(), loopbackOnly, log)
 	handler.AllowHosts(extra...)
+	handler.SetAuth(token, *authMode == "always")
 	handler.SetOwners(owners)
 	srv := &http.Server{
 		Handler:           handler,
@@ -138,8 +151,16 @@ func run() error {
 	cfg := eng.Config()
 	errs := make(chan error, len(listeners))
 	for _, ln := range listeners {
-		log.Info("Nodex is running", "dashboard", "http://"+ln.Addr().String(), "data", *dataDir, "passive", cfg.Passive,
+		url := "http://" + ln.Addr().String()
+		log.Info("Nodex is running", "dashboard", url, "data", *dataDir, "passive", cfg.Passive,
 			"probes_per_second", cfg.ProbeRate, "sweep_every", cfg.SweepEvery)
+		host, _, _ := net.SplitHostPort(ln.Addr().String())
+		if *authMode == "always" || !isLoopback(host) {
+			// Opening this link once signs a browser in. It contains the
+			// token: share it only with devices you trust.
+			log.Info("sign in from another device by opening this link once (keep it private)",
+				"link", url+"/?token="+token)
+		}
 		go func(ln net.Listener) { errs <- srv.Serve(ln) }(ln)
 	}
 	for range listeners {

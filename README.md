@@ -126,6 +126,7 @@ nodex/
 │   ├── classify/       # device type and connection guesses
 │   ├── engine/         # scan loop, change detection, live event hub
 │   ├── store/          # SQLite schema, migrations and queries
+│   ├── auth/           # dashboard access token and sign-in rate limit
 │   └── api/            # REST API and Server-Sent Events stream
 └── web/
     ├── ui/             # dashboard source (TypeScript + Three.js)
@@ -168,7 +169,35 @@ no address is ever sent anywhere to look it up.
 | `-sweep-every` | `30m`                    | Time between background sweep passes                     |
 | `-trace-target` | `1.1.1.1`               | Public IPv4 address to trace the route toward; `off` never traces |
 | `-routes-per-pass` | `3`                  | Routes to hosts this computer talks to learned per pass (max 10); `0` learns none |
+| `-auth`        | `remote`                 | When the access token is needed: `remote` (other machines only) or `always` (this computer too) |
+| `-reset-token` | `false`                  | Replace the access token, signing out every device       |
 | `-v`           | `false`                  | Verbose logging                                          |
+
+### Using the dashboard from another device
+
+By default the dashboard only listens on `127.0.0.1`. To open it from your phone or another
+computer, add an address it can be reached on, ideally a private one such as your Tailscale IP:
+
+```sh
+./nodex -addr 127.0.0.1:7878,100.64.0.7:7878
+```
+
+On other addresses the dashboard needs **Nodex's access token**, a random secret created on first
+start and saved as `access-token` in the data folder (readable only by you). At startup Nodex
+prints a sign-in link for each such address:
+
+```
+msg="sign in from another device by opening this link once (keep it private)" link=http://100.64.0.7:7878/?token=…
+```
+
+Open that link once on the other device, or open the address and paste the token into the
+sign-in page. The browser then stays signed in. Scripts can send
+`Authorization: Bearer <token>` instead.
+
+- **Sign out** a browser from the globe's panel ("Everything Nodex knows").
+- **Lost a device, or shared the link by mistake?** Run `./nodex -reset-token` once: it creates a
+  new token and signs out every device.
+- Wrong tokens are rate-limited: 10 failed attempts lock a device out for 10 minutes.
 
 ### Consent and discovery modes
 
@@ -296,6 +325,9 @@ embedded, and publishes them with a `SHA256SUMS` file as a GitHub release.
 
 | Method & path                        | Description                         |
 |--------------------------------------|-------------------------------------|
+| `GET /api/session`                   | Whether this client needs the access token, and is signed in |
+| `POST /api/login`                    | Sign in: `{"token": "..."}`; sets the session cookie |
+| `POST /api/logout`                   | Sign out this browser               |
 | `GET /api/status`                    | Current connection, scan state and path to the internet (`upstream`) |
 | `GET /api/graph`                     | All networks with classified devices |
 | `GET /api/activity`                  | Recent activity-console lines (`?after=ID`) |
@@ -357,7 +389,7 @@ version works without elevated privileges.
   region/city from host-name codes, what it's used for)
 - [ ] Port scan and banner grabbing for services
 - [ ] Optional privileged mode: ARP sweep, DHCP fingerprinting, OS detection
-- [ ] Access token for exposing the dashboard to other machines
+- [x] Access token for using the dashboard from other machines
 - [x] Listening on several addresses at once (for example localhost and Tailscale)
 - [ ] Release binaries for each platform
 
@@ -373,8 +405,13 @@ version works without elevated privileges.
   the dashboard locally and over Tailscale. Requests must then use one of those IPs (or a
   loopback name) as the host; other names are refused, so DNS rebinding stays blocked. Binding to
   `0.0.0.0` or a hostname turns that check off.
-- On any non-loopback address, anyone who can reach it can see and control the dashboard: there's
-  no login yet. Never bind it to a LAN or public address you don't trust.
+- **Access token.** On any address other than localhost, the dashboard and API need Nodex's
+  access token (see [Using the dashboard from another device](#using-the-dashboard-from-another-device)).
+  Requests on localhost come from your own computer and don't need it, unless you run with
+  `-auth always` (useful on computers shared with other people).
+- The token travels with every request, so only expose the dashboard over connections you trust
+  or that are encrypted, such as Tailscale or another VPN. Plain HTTP on a shared LAN or the
+  internet lets others on that network read it. Never bind to a public address.
 - The database holds a map of every network you have visited. Treat it as sensitive.
 - Found a vulnerability? Please report it privately; see [SECURITY.md](SECURITY.md).
 - **Only actively scan networks you own or are authorised to test.** On public, hotel or corporate networks, use passive mode. Port scanning can break acceptable-use policies and, in some places, the law.
