@@ -150,7 +150,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 // logout clears this browser's session cookie.
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	// Same attributes as the sign-in cookie, so the browser replaces it.
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
